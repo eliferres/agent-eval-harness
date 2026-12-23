@@ -18,6 +18,9 @@ Changelog = "https://github.com/eliferres/agent-eval-harness/blob/main/CHANGELOG
 [project.scripts]
 agent-eval = "agent_eval:main"
 
+[dependency-groups]
+dev = ["coverage==7.18.0", "mypy==2.5.0", "ruff==0.17.8"]
+
 [tool.setuptools]
 py-modules = ["agent_eval"]
 packages = ["eval_harness"]
@@ -27,3 +30,46 @@ eval_harness = ["py.typed"]
 
 [tool.setuptools.dynamic]
 version = { attr = "eval_harness.version.__version__" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = [
+    "A", "ARG", "B", "C4", "C90", "D", "E", "F", "FURB", "I", "N", "PERF", "PIE", "PL", "RET",
+    "RUF", "SIM", "UP", "W",
+]
+ignore = [
+    "D107",    # what the constructor takes is in the class docstring
+    "PLR2004", # a score out of 10 reads better as 10 than as a named constant
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+"{demo/tasks,tests}/*" = ["D"]  # a test's name says what it proves
+
+[tool.mypy]
+strict = true
+python_version = "3.10" # the oldest mypy can target; the test matrix covers 3.9
+# Both demo arms are a module named solution, so CI checks arm-b in a run of its own.
+files = [
+    "agent_eval.py", "eval_harness", "tests", "demo/arms/word-wrap/arm-a",
+    "demo/tasks/word-wrap/visible-tests", "demo/tasks/word-wrap/hidden-tests",
+]
+mypy_path = "tests:demo/arms/word-wrap/arm-a"
+
+[tool.coverage.run]
+branch = true
+source = ["agent_eval", "eval_harness"]
+patch = ["subprocess"]
+
+[tool.coverage.paths]
+source = [".", "*/agent-eval-harness"] # the demo is replayed in a copy of the checkout
+
+[tool.coverage.report]
+exclude_also = ["if __name__ == .__main__.:"]
+fail_under = 100
+show_missing = true
