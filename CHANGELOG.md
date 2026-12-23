@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - `eval_harness` is now a package with one module per job. The functions the command line uses are still imported from `eval_harness`, and `eval_harness.run_tests` can still be replaced with a runner of your own. Internal helpers such as `save_ledger` have moved or are gone.
 - The name in `task.json` must be a plain folder name, and a judge floor, there or with `--floor`, a whole number from 0 to 10. A floor of 8.5 used to be cut to 8.
-- An arm with a link to a folder outside of it is refused. Such a link used to be left out of the run, the packet and the contamination check.
+- An arm or a test folder with a link to a folder outside of it is refused. Such a link used to be left out of the run, the packet and the contamination check.
 - An arm that holds a ledger, or that a command would write one into, is refused. `pack` used to copy that ledger, which names the arms, into the packet.
 - A skipped test does not count, and neither does one that failed as expected. A test folder with no other tests used to be a pass.
 - The hash of an arm or a test folder also covers which files can be executed and the links to folders. A result from version 1.2.0 still holds.
@@ -36,7 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `grade` no longer refuses an arm that kept a helper from `visible-tests/` when `hidden-tests/` holds the same file, or an arm with a binary file that only looks like one of the hidden files.
 - A file named `meta.json` in a test folder or in a subfolder of an arm is there when the tests run, a link to one of the arm's own folders works, and a script in an arm stays executable and can import the module beside it.
 - The tests win every clash of names: a file, a folder or a link of the arm gives way to what they have there. A file against a folder used to end the run or mix up the two.
-- What an arm starts ends with the run, unless it moved to a session of its own, and stopping the command stops the arm. A process left behind used to hold the run open until the time limit.
+- What an arm starts ends with the run, unless it moved to a session or a process group of its own, and stopping the command stops the arm. A process left behind used to hold the run open until the time limit.
 - An arm no longer reads the standard input or the arguments of the harness, and it may print bytes that are not UTF-8 or a very long log.
 - `ship` accepts a packet whose other arm was packed from another folder than the one it was tested in.
 - `check .` files the arm under the name of its folder. The name was empty.

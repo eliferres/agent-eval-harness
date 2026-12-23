@@ -80,9 +80,10 @@ a directory of output plus a `meta.json` naming its author. Blindness is
 mechanical, not promised: hidden tests live outside the path an arm is
 ever given, and `grade` refuses an arm whose files hash-match any hidden
 test. An arm has to stand on its own, so one with a link to a folder
-outside of it is refused. An arm that holds a ledger is refused too,
-because a ledger names the arms. Run the commands from somewhere else, or
-name a place outside of the arms for the `runs/` folder with `--runs`.
+outside of it is refused, and so is a test folder with such a link. An
+arm that holds a ledger is refused too, because a ledger names the arms.
+Run the commands from somewhere else, or name a place outside of the
+arms for the `runs/` folder with `--runs`.
 
 **A blind judge.** `pack` builds a judging packet: both arms without
 their names and their `meta.json`, shuffled into `submission-1` and
@@ -277,10 +278,10 @@ forever the moment its directory is deleted.
 
 ## Limitations
 
-- The harness keeps the arms' names and `meta.json` from the judge, and
-  nothing else. A judge that also wrote one arm will often recognise its
-  own style, and a human reviewer who watched the run knows exactly which
-  is which.
+- The harness keeps the arms' names, their `meta.json` and build residue
+  such as `.git` from the judge. It looks for no name in the other files.
+  A judge that also wrote one arm will often recognise its own style, and
+  a human reviewer who watched the run knows exactly which is which.
 - Two arms is a comparison, not a distribution. It tells you which of two
   attempts is better, never how good either is in absolute terms, and a
   single judge on a single pair is a noisy signal.
@@ -296,7 +297,7 @@ forever the moment its directory is deleted.
   and its leg goes red with "timed out"; a suite that legitimately takes
   longer needs `TEST_TIMEOUT` in `eval_harness/runner.py` raised. What an
   arm starts is ended with its run, except a process that moved to a
-  session of its own.
+  session or a process group of its own.
 - A file in a test folder replaces the arm's file of the same name, and a
   Python module there replaces the arm's module or package of that name. A
   reference `solution.py` left in `hidden-tests/` is graded in place of

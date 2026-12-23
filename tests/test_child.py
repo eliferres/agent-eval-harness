@@ -72,6 +72,11 @@ class TestChild(FolderTest):
         status, report, log = self.child("test_counted.py")
         self.assertEqual((status, report), (0, "2 passed"), log)
 
+    def test_a_part_that_fails_is_a_failure(self) -> None:
+        self.write("solution.py", RIGHT)
+        self.write("test_given.py", suite("with self.subTest('a part'):", "    self.fail()"))
+        self.assertEqual(self.child("test_given.py")[:2], (1, "1 failed"))
+
     def test_the_log_names_each_test_by_its_id(self) -> None:
         self.write("solution.py", RIGHT)
         self.write("package/__init__.py", "")

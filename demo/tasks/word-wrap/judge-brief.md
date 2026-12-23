@@ -1,7 +1,6 @@
 # Judge brief: word-wrap
 
-Written before either arm ran, so the bar cannot be bent to fit the
-results.
+Written before either arm ran, so that nobody fits the bar to a result.
 
 **What good looks like here.** A greedy wrap is a ten-line function. The
 best submission reads like the rule it implements: one loop, one buffer,

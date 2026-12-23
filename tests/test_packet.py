@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import RIGHT, WRONG, FolderTest
 
@@ -16,6 +17,7 @@ from eval_harness import (
     build_packet,
     iter_files,
     load_task,
+    stage,
 )
 
 
@@ -75,6 +77,17 @@ class TestBuildPacket(FolderTest):
         self.assertEqual(key["paths"], {name: str(path) for name, path in arms.items()})
         prints = {name: arm_fingerprint(path) for name, path in arms.items()}
         self.assertEqual(key["fingerprints"], prints)
+
+    def test_the_key_describes_the_arms_as_they_were_before_the_copy(self) -> None:
+        arms = [self.arm("arm-a"), self.arm("arm-b")]
+        before = {path.name: arm_fingerprint(path) for path in arms}
+
+        def stage_and_edit(source: Path, target: Path) -> None:
+            stage(source, target)
+            (source / "solution.py").write_text(WRONG, encoding="utf-8")
+
+        with mock.patch("eval_harness.packet.stage", stage_and_edit):
+            self.assertEqual(self.pack(*arms)["fingerprints"], before)
 
     def test_a_second_packet_replaces_the_first(self) -> None:
         self.write("arm-a/extra.py", "")

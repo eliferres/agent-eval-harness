@@ -36,7 +36,8 @@ def _command(staged: Path, report: Path, tests: list[str]) -> list[str]:
 def _kill(process: subprocess.Popen[bytes]) -> None:
     """End the child and what it started, so that a run does not wait for it or meet the next.
 
-    A process that the arm moved to a session of its own is out of reach and goes on.
+    A process that the arm moved to a session or a process group of its own is out of reach and
+    goes on.
     """
     process.kill()
     # Windows has no process groups. Elsewhere, the errors mean that all of the group has ended.
