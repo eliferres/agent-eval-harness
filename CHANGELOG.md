@@ -4,9 +4,38 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## [Unreleased]
 
-Nothing yet.
+### Added
+- Type hints ship with the package (`py.typed`).
+- `grade` warns when a file in `hidden-tests/`, such as a reference `solution.py`, is graded in place of the arm's own.
+
+### Changed
+- `eval_harness` is now a package with one module per job. The functions the command line uses are still imported from `eval_harness`, and `eval_harness.run_tests` can still be replaced with a runner of your own. Internal helpers such as `save_ledger` have moved or are gone.
+- The name in `task.json` must be a plain folder name, and `judge_floor` a whole number. A floor of 8.5 used to be cut to 8.
+- A skipped test does not count. A test folder in which every test was skipped used to be a pass.
+- Tests in the `__init__.py` of a folder in `hidden-tests/` do not run, as the README says, and `grade` now warns about them.
+- `record` refuses a scorecard that gives a field or a section twice. The last one used to win.
+- `ship` says that an arm the judge never saw is not in the judged packet, and its judge leg is red whatever the floor.
+- `init` on a folder that exists and `record` with no packet write their one line to standard error, like every other error.
+
+### Fixed
+- `pack` can no longer delete a folder outside `runs/`. For a task named `../x` it replaced the folder `x/packet` beside `runs/`.
+- Only the task's own tests run. Tests that an arm brought along ran and counted as well, so an arm could pass a leg in which no test of the task ran.
+- The number of tests no longer comes from the log, where an arm that printed "Ran 99 tests" was believed.
+- A result is tied to the files as they were before the run. An arm that changed while its tests ran was recorded with the hash of the new files.
+- Two commands can write one ledger at the same time. Before, one of the two results was lost, and a reader could meet half a file.
+- The contamination check reads linked folders, and a folder it cannot read is an error. It skipped both and called the arm clean.
+- `grade` no longer refuses an arm that kept a helper from `visible-tests/` when `hidden-tests/` holds the same file, or an arm with a binary file that only looks like one of the hidden files.
+- A file named `meta.json` in a test folder or in a subfolder of an arm is there when the tests run, and a script in an arm stays executable and can import the module beside it.
+- Nothing that an arm starts outlives the run, and stopping the command stops the arm. A process left behind used to hold the run open until the time limit.
+- An arm no longer reads the standard input or the arguments of the harness, and it may print bytes that are not UTF-8 or a very long log.
+- `ship` accepts a packet whose other arm was packed from another folder than the one it was tested in.
+- `pack` leaves the last packet whole when it cannot read an arm.
+- `check .` files the arm under the name of its folder. The name was empty.
+- `init --name` writes valid JSON for a name with a quote or a backslash.
+- A `task.json` or a ledger with a wrong value in it is refused with one line and exit code 2, not a traceback, and the line names the file. A byte order mark in a manifest or a scorecard is ignored.
+- The log holds no colour codes when `FORCE_COLOR` is set, and the command runs under `python -OO`.
 
 ## [1.2.0](https://github.com/eliferres/agent-eval-harness/releases/tag/v1.2.0) - 2026-10-02
 

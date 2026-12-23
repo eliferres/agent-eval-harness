@@ -1,0 +1,94 @@
+"""The ledger of one task: runs/<task>/ledger.json, changed by one command at a time."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import cast
+
+from .files import fingerprints, read_json
+from .records import Arm, Ledger, LegName, Result, check_shape
+from .tasks import HIDDEN, VISIBLE
+
+LOCK_WAIT = 10.0  # seconds; a command holds a ledger for a few milliseconds
+
+# The test folder each leg reads. The blindness check compares the arm with the hidden tests, so it
+# rests on them as much as the hidden run does.
+LEG_TESTS: dict[LegName, str] = {"visible": VISIBLE, "blindness": HIDDEN, "hidden": HIDDEN}
+
+
+def ledger_path(runs_dir: Path, task_name: str) -> Path:
+    """Return where a task's ledger is kept."""
+    return runs_dir / task_name / "ledger.json"
+
+
+def load_ledger(runs_dir: Path, task_name: str) -> Ledger:
+    """Read a task's ledger, or start an empty one; ValueError when the file is not a ledger."""
+    path = ledger_path(runs_dir, task_name)
+    if not path.exists():
+        return {"task": task_name, "arms": {}, "packet": None, "scorecard": None}
+    ledger = read_json(path)
+    try:
+        check_shape(ledger, Ledger, "ledger")
+    except ValueError as error:
+        raise ValueError(f"Expected `{path}` to be a ledger, but {error}") from None
+    return cast(Ledger, ledger)
+
+
+def _created(lock: Path) -> bool:
+    """Create the lock file, or return False when another command holds it."""
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
+def _take(lock: Path, wait: float) -> None:
+    """Create the lock file as soon as no other command holds it, or ValueError after wait."""
+    give_up = time.monotonic() + wait
+    while not _created(lock):
+        if time.monotonic() > give_up:
+            raise ValueError(f"`{lock}` is held by another command; delete it if none is running")
+        time.sleep(0.01)
+
+
+@contextlib.contextmanager
+def open_ledger(runs_dir: Path, task_name: str, wait: float = LOCK_WAIT) -> Iterator[Ledger]:
+    """Yield a task's ledger to change, and save it when the block ends without an error.
+
+    The new ledger is written to a lock file that one command at a time can hold, and that file is
+    then renamed over the old one. So two arms can be graded at once and neither result is lost,
+    and no reader ever sees half a ledger.
+    """
+    path = ledger_path(runs_dir, task_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(f"{path.name}.lock")
+    _take(lock, wait)
+    try:
+        ledger = load_ledger(runs_dir, task_name)
+        yield ledger
+        text = json.dumps(ledger, indent=2, sort_keys=True) + "\n"
+        lock.write_text(text, encoding="utf-8")
+        lock.replace(path)
+    except BaseException:
+        lock.unlink(missing_ok=True)
+        raise
+
+
+def record_result(
+    ledger: Ledger, arm_dir: Path, leg: LegName, result: Result, task_dir: Path
+) -> Arm:
+    """File what one leg found under the arm it read, and return the arm's entry.
+
+    A result names the files it rests on. For a runner that does not say, they are read now.
+    """
+    if "fingerprint" not in result:
+        result = {**fingerprints(arm_dir, task_dir / LEG_TESTS[leg]), **result}
+    arm = ledger["arms"].setdefault(arm_dir.name, {})
+    arm["path"] = str(arm_dir.resolve())  # not as typed: that means nothing from another folder
+    arm[leg] = result
+    return arm

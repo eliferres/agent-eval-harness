@@ -13,7 +13,8 @@ Six subcommands, in the order you run them:
 Everything is written to runs/<task>/ledger.json, which is the audit
 trail: what was run, when, with which seed, and how the shuffle mapped.
 
-Stdlib only. Exit 0 on green, 1 on a red or refused verdict, 2 on bad input.
+Stdlib only. Exit 0 on green, 1 on a red or refused verdict, 2 when there
+is no verdict to give, such as on bad input.
 
 Usage:
     python agent_eval.py <command> --help
@@ -22,244 +23,178 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import secrets
+import contextlib
+import signal
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import eval_harness as harness
-
-__version__ = "1.2.0"
+from eval_harness import __version__
 
 GREEN, RED = "[green]", "[ RED ]"
 
-SCAFFOLD = {
-    harness.SPEC: """# Task: {name}
-
-What to build, precisely enough that two independent attempts are
-comparable. State the entry point, the signature, and the rules.
-
-## Rules
-
-1.
-2.
-
-## Out of scope
-""",
-    harness.BRIEF: """# Judge brief: {name}
-
-Written BEFORE any arm runs, so the bar is not bent to fit the results.
-
-**What good looks like here.** ...
-
-**Score 0-10.** 8+ means it would pass review unchanged. Below 5 means
-a rewrite is cheaper than a fix.
-
-**Weigh, in order:** correctness against the spec, readability, error
-handling at the boundary, restraint (no abstraction the task did not ask
-for).
-
-**Ignore:** formatting preferences, and any guess about who wrote what.
-""",
-    "visible-tests/test_visible.py": '''"""Tests the implementer may run. Keep them representative, not exhaustive."""
-
-import unittest
-
-
-class VisibleTest(unittest.TestCase):
-    def test_placeholder(self):
-        self.fail("write the visible tests for this task")
-''',
-    "hidden-tests/test_hidden.py": '''"""Tests the implementer never sees. Put the edges here."""
-
-import unittest
-
-
-class HiddenTest(unittest.TestCase):
-    def test_placeholder(self):
-        self.fail("write the hidden edge tests for this task")
-''',
-}
-
-
-def cmd_init(args) -> int:
-    task_dir = Path(args.task)
-    if task_dir.exists():
-        print("init: %s already exists" % task_dir)
-        return 2
-    name = args.name or task_dir.name
-    for rel, body in SCAFFOLD.items():
-        path = task_dir / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body.format(name=name), encoding="utf-8")
-    manifest = '{\n  "name": "%s",\n  "seed": "%s",\n  "judge_floor": %d\n}\n' % (
-        name, secrets.token_hex(8), args.floor
-    )
-    (task_dir / harness.TASK_MANIFEST).write_text(manifest, encoding="utf-8")
-    print("init: scaffolded %s (fill SPEC.md and the two test dirs before running an arm)" % task_dir)
-    return 0
-
 
 def load_arm(raw: str) -> Path:
-    """Read an arm directory off the command line, refusing a typo.
-
-    Without this a mistyped path ran the tests against an empty staging
-    directory and filed a ledger row for a directory that is not there.
-    """
+    """Return the arm folder named on the command line; ValueError when it is not a folder."""
     arm_dir = Path(raw)
     if not arm_dir.is_dir():
-        raise ValueError("Expected `%s` to be an arm directory" % arm_dir)
-    return arm_dir
+        raise ValueError(f"Expected `{arm_dir}` to be an arm directory")
+    # The ledger files an arm under its folder's name, and "." and ".." are not names.
+    return arm_dir.resolve() if arm_dir.name in ("", "..") else arm_dir
 
 
-def cmd_check(args) -> int:
-    task = harness.load_task(Path(args.task))
-    arm_dir = load_arm(args.arm)
-    fixture = harness.fixture_fingerprint(task["dir"])
-    result = harness.run_tests(arm_dir, task["dir"] / harness.VISIBLE)
-    harness.check_fixture(task["dir"], fixture)
-    ledger = harness.load_ledger(Path(args.runs), task["name"])
-    harness.record_result(ledger, arm_dir, "visible", result, task["dir"])
-    harness.save_ledger(Path(args.runs), task["name"], ledger)
+def _run(task: harness.Task, arm_dir: Path, tests: str) -> harness.Result:
+    """Run one of the task's test folders; ValueError when the arm rewrote the tests meanwhile."""
+    before = harness.fixture_fingerprint(task["dir"])
+    result = harness.run_tests(arm_dir, task["dir"] / tests)
+    harness.check_fixture(task["dir"], before)
+    return result
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Scaffold a task fixture with a fresh seed."""
+    task_dir = Path(args.task)
+    harness.scaffold(task_dir, args.name or task_dir.name, args.floor)
+    print(f"init: scaffolded {task_dir} (fill SPEC.md and the two test dirs before running an arm)")
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """Run the visible tests for one arm and file the result."""
+    task, arm_dir = harness.load_task(Path(args.task)), load_arm(args.arm)
+    result = _run(task, arm_dir, harness.VISIBLE)
+    with harness.open_ledger(Path(args.runs), task["name"]) as ledger:
+        harness.record_result(ledger, arm_dir, "visible", result, task["dir"])
     print(result["output"])
-    print("check: %s visible tests %s (%d ran)"
-          % (arm_dir.name, "PASS" if result["ok"] else "FAIL", result["ran"]))
+    outcome = "PASS" if result["ok"] else "FAIL"
+    print(f"check: {arm_dir.name} visible tests {outcome} ({result['ran']} ran)")
     return 0 if result["ok"] else 1
 
 
-def cmd_grade(args) -> int:
-    task = harness.load_task(Path(args.task))
-    arm_dir = load_arm(args.arm)
-    hidden_dir = task["dir"] / harness.HIDDEN
-    for name in harness.undiscovered(hidden_dir):
-        print("grade: warning: hidden test file `%s` will not run: test discovery reads only "
-              "files named test*.py, in folders holding an __init__.py" % name, file=sys.stderr)
-    fixture = harness.fixture_fingerprint(task["dir"])
-    leaks = harness.contamination(arm_dir, hidden_dir)
+def cmd_grade(args: argparse.Namespace) -> int:
+    """Refuse an arm that holds a hidden test; run the hidden tests against any other."""
+    task, arm_dir = harness.load_task(Path(args.task)), load_arm(args.arm)
+    for name in harness.undiscovered(task["dir"] / harness.HIDDEN):
+        print(
+            f"grade: warning: hidden test file `{name}` will not run: test discovery reads only "
+            "files named test*.py, in folders holding an __init__.py",
+            file=sys.stderr,
+        )
+    for name in harness.replaced(arm_dir, task["dir"] / harness.HIDDEN):
+        print(
+            f"grade: warning: `{name}` from the hidden tests is graded in place of the arm's own",
+            file=sys.stderr,
+        )
+    blindness = harness.check_blindness(arm_dir, task)
+    result = _run(task, arm_dir, harness.HIDDEN) if blindness["clean"] else None
+    with harness.open_ledger(Path(args.runs), task["name"]) as ledger:
+        arm = harness.record_result(ledger, arm_dir, "blindness", blindness, task["dir"])
+        if result is None:
+            arm.pop("hidden", None)
+        else:
+            harness.record_result(ledger, arm_dir, "hidden", result, task["dir"])
+    if result is None:
+        for leak in blindness["leaks"]:
+            print(f"grade: {leak}")
+        print(f"grade: REFUSED - {arm_dir.name} holds a copy of the hidden tests")
+        return 1
+    print(result["output"])
+    outcome = "PASS" if result["ok"] else "FAIL"
+    print(f"grade: {arm_dir.name} hidden tests {outcome} ({result['ran']} ran, blindness verified)")
+    return 0 if result["ok"] else 1
 
-    ledger = harness.load_ledger(Path(args.runs), task["name"])
-    entry = harness.record_result(
-        ledger, arm_dir, "blindness", {"clean": not leaks, "leaks": leaks, "at": harness.now()},
-        task["dir"],
+
+def cmd_pack(args: argparse.Namespace) -> int:
+    """Build the blind judging packet and file its key."""
+    task, runs = harness.load_task(Path(args.task)), Path(args.runs)
+    packet = harness.build_packet(task, [load_arm(arm) for arm in args.arms], runs)
+    with harness.open_ledger(runs, task["name"]) as ledger:
+        ledger["packet"] = packet
+        ledger["scorecard"] = None  # a card filed so far was written about another packet
+    print(f"pack: {packet['packet']}")
+    print(
+        "pack: give the judge that directory and nothing above it; "
+        f"the unblinding key is in {harness.ledger_path(runs, task['name'])}"
     )
-    if leaks:
-        entry.pop("hidden", None)
-        harness.save_ledger(Path(args.runs), task["name"], ledger)
-        for leak in leaks:
-            print("grade: %s" % leak)
-        print("grade: REFUSED - %s holds a copy of the hidden tests" % arm_dir.name)
-        return 1
-
-    result = harness.run_tests(arm_dir, hidden_dir)
-    harness.check_fixture(task["dir"], fixture)
-    harness.record_result(ledger, arm_dir, "hidden", result, task["dir"])
-    harness.save_ledger(Path(args.runs), task["name"], ledger)
-    print(result["output"])
-    print("grade: %s hidden tests %s (%d ran, blindness verified)"
-          % (arm_dir.name, "PASS" if result["ok"] else "FAIL", result["ran"]))
-    return 0 if result["ok"] else 1
-
-
-def cmd_pack(args) -> int:
-    task = harness.load_task(Path(args.task))
-    arms = [load_arm(a) for a in args.arms]
-    key = harness.build_packet(task, arms, Path(args.runs))
-    ledger = harness.load_ledger(Path(args.runs), task["name"])
-    for arm in arms:
-        harness.arm_entry(ledger, arm)
-    ledger["packet"] = key
-    ledger["scorecard"] = None  # a new packet invalidates the card written against the old one
-    harness.save_ledger(Path(args.runs), task["name"], ledger)
-    print("pack: %s" % key["packet"])
-    print("pack: give the judge that directory and nothing above it; "
-          "the unblinding key is in %s" % harness.ledger_path(Path(args.runs), task["name"]))
     return 0
 
 
-def cmd_record(args) -> int:
+def cmd_record(args: argparse.Namespace) -> int:
+    """File a filled scorecard and say which arm is which."""
     task = harness.load_task(Path(args.task))
-    ledger = harness.load_ledger(Path(args.runs), task["name"])
-    if not ledger.get("packet"):
-        print("record: no packet for %s - run pack first" % task["name"])
-        return 2
-    card = harness.parse_scorecard(
-        Path(args.scorecard).read_text(encoding="utf-8"), task["name"])
-    ledger["scorecard"] = card
-    harness.save_ledger(Path(args.runs), task["name"], ledger)
-
-    order = ledger["packet"]["order"]
+    with harness.open_ledger(Path(args.runs), task["name"]) as ledger:
+        packet = ledger.get("packet")
+        if not packet:
+            raise ValueError(f"no packet for {task['name']} - run pack first")
+        text = Path(args.scorecard).read_text(encoding="utf-8-sig")  # an editor may add a BOM
+        card = ledger["scorecard"] = harness.parse_scorecard(text, task["name"])
+    order = packet["order"]
     for slot in harness.SUBMISSIONS:
-        print("record: %s = %s, score %d/10" % (slot, order[slot], card["scores"][slot]))
-    print("record: winner %s unblinds to %s" % (card["winner"], order[card["winner"]]))
-    print("record: graft reviewed %s - %s"
-          % ("yes" if card["graft_reviewed"] else "NO", harness.short(card["graft_notes"])))
+        print(f"record: {slot} = {order[slot]}, score {card['scores'][slot]}/10")
+    print(f"record: winner {card['winner']} unblinds to {order[card['winner']]}")
+    reviewed = "yes" if card["graft_reviewed"] else "NO"
+    print(f"record: graft reviewed {reviewed} - {harness.short(card['graft_notes'])}")
     return 0
 
 
-def cmd_ship(args) -> int:
-    task = harness.load_task(Path(args.task))
-    arm_dir = load_arm(args.arm)
-    arm_id = arm_dir.name
+def cmd_ship(args: argparse.Namespace) -> int:
+    """Print the four legs for one arm, or why the ledger can no longer answer for it."""
+    task, arm_dir = harness.load_task(Path(args.task)), load_arm(args.arm)
     ledger = harness.load_ledger(Path(args.runs), task["name"])
-    floor = args.floor if args.floor is not None else int(task["judge_floor"])
-
-    stale = harness.stale_results(ledger, arm_id, arm_dir, task["dir"])
-    if ledger.get("scorecard"):
-        try:
-            harness.check_card(ledger["scorecard"], task["name"])
-        except ValueError as exc:
-            stale.append("the recorded scorecard fails a check record makes: %s - "
-                         "re-run record" % exc)
-    if stale:
-        print("ship: %s / %s" % (task["name"], arm_id))
-        for line in stale:
-            print("ship: REFUSED - %s" % line)
+    print(f"ship: {task['name']} / {arm_dir.name}")
+    refused = harness.refusals(ledger, arm_dir, task)
+    if refused:
+        for reason in refused:
+            print(f"ship: REFUSED - {reason}")
         return 1
-
-    legs = harness.ship_legs(ledger, arm_id, floor)
-    print("ship: %s / %s" % (task["name"], arm_id))
-    for name, green, detail in legs:
-        print("  %s %-14s %s" % (GREEN if green else RED, name, detail))
-    if all(green for _, green, _ in legs):
+    floor = task["judge_floor"] if args.floor is None else args.floor
+    legs = harness.ship_legs(ledger, arm_dir.name, floor)
+    for leg in legs:
+        print(f"  {GREEN if leg.green else RED} {leg.name:<14} {leg.detail}")
+    green = sum(leg.green for leg in legs)
+    if green == len(legs):
         print("SHIP")
         return 0
-    print("NO SHIP - %d of 4 legs green" % sum(1 for _, green, _ in legs if green))
+    print(f"NO SHIP - {green} of {len(legs)} legs green")
     return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
-    # No prog=: the parser names whatever the user invoked, `agent-eval`
-    # when installed and `agent_eval.py` from a clone.
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    """Build the parser. With no prog, it names what was started: agent-eval or agent_eval.py."""
+    parser = argparse.ArgumentParser(
+        description="Blind two-arm evaluation harness for AI agent work."
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--runs", default="runs", help="where ledgers and packets are written")
-    subs = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    init = subs.add_parser("init", help="scaffold a task fixture")
+    init = commands.add_parser("init", help="scaffold a task fixture")
     init.add_argument("task")
     init.add_argument("--name", help="task name (default: the directory name)")
     init.add_argument("--floor", type=int, default=8, help="judge score floor for shipping")
     init.set_defaults(func=cmd_init)
 
-    for name, func, help_text in (
+    for name, func, summary in (
         ("check", cmd_check, "run the visible tests for one arm"),
         ("grade", cmd_grade, "blindness check, then the hidden tests"),
     ):
-        sub = subs.add_parser(name, help=help_text)
-        sub.add_argument("task")
-        sub.add_argument("arm")
-        sub.set_defaults(func=func)
+        leg = commands.add_parser(name, help=summary)
+        leg.add_argument("task")
+        leg.add_argument("arm")
+        leg.set_defaults(func=func)
 
-    pack = subs.add_parser("pack", help="build the blind judging packet")
+    pack = commands.add_parser("pack", help="build the blind judging packet")
     pack.add_argument("task")
     pack.add_argument("arms", nargs=2)
     pack.set_defaults(func=cmd_pack)
 
-    record = subs.add_parser("record", help="file a filled scorecard and unblind it")
+    record = commands.add_parser("record", help="file a filled scorecard and unblind it")
     record.add_argument("task")
     record.add_argument("scorecard")
     record.set_defaults(func=cmd_record)
 
-    ship = subs.add_parser("ship", help="print the four legs and the verdict")
+    ship = commands.add_parser("ship", help="print the four legs and the verdict")
     ship.add_argument("task")
     ship.add_argument("arm")
     ship.add_argument("--floor", type=int, help="override the task's judge score floor")
@@ -267,16 +202,32 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None) -> int:
+def _stop(number: int, _frame: object) -> None:
+    raise SystemExit(128 + number)  # what a shell reports for a program that a signal ended
+
+
+def _clean_up_when_stopped() -> None:
+    """Let a signal to stop raise an exception, which ends a run and removes its folders.
+
+    An arm runs in a session of its own. If the harness just died, the arm would go on.
+    """
+    with contextlib.suppress(AttributeError, ValueError):  # no SIGHUP on Windows; not in a thread
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) == signal.SIG_DFL:  # nohup has SIGHUP ignored
+                signal.signal(number, _stop)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command and return its exit code: 0 green, 1 red or refused, 2 no verdict."""
     args = build_parser().parse_args(argv)
+    _clean_up_when_stopped()
     try:
-        return args.func(args)
-    # OSError covers what the filesystem refuses as well as what is missing:
-    # a file in an arm the harness cannot read reached the user as a raw
-    # traceback at exit 1, where the docstring promises 2 on bad input.
-    except (ValueError, OSError) as exc:
-        print("%s: %s" % (args.command, exc), file=sys.stderr)
-        return 2
+        return int(args.func(args))
+    except (ValueError, OSError) as error:
+        print(f"{args.command}: {error}", file=sys.stderr)
+    except Exception as error:  # a traceback would exit 1, which stands for a red verdict
+        print(f"{args.command}: internal error: {type(error).__name__}: {error}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

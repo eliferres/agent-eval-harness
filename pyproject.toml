@@ -19,7 +19,11 @@ Changelog = "https://github.com/eliferres/agent-eval-harness/blob/main/CHANGELOG
 agent-eval = "agent_eval:main"
 
 [tool.setuptools]
-py-modules = ["agent_eval", "eval_harness"]
+py-modules = ["agent_eval"]
+packages = ["eval_harness"]
+
+[tool.setuptools.package-data]
+eval_harness = ["py.typed"]
 
 [tool.setuptools.dynamic]
-version = { attr = "agent_eval.__version__" }
+version = { attr = "eval_harness.version.__version__" }

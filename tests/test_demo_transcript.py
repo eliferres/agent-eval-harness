@@ -1,199 +1,138 @@
-"""Replays demo/transcript.json and checks demo/terminal.svg against it.
+"""demo/transcript.json is replayed for real, and demo/terminal.svg is checked against it.
 
-The README shows a terminal session. This runs that session for real, in a
-throwaway copy of the repo, and refuses anything that does not match:
-every command's output and exit code must be what the transcript claims,
-and every row drawn in the picture must be a row that run produced.
-
-Set UPDATE_DEMO_TRANSCRIPT=1 to rewrite the transcript from the real run.
-The JSON is never edited by hand.
+So the README's picture cannot drift from what the tool prints. Each recorded command runs with bash
+in one fresh copy of the checkout; its combined output and its exit status must equal the record,
+apart from the folder names and the time taken, which differ on every run. UPDATE_DEMO_TRANSCRIPT=1
+rewrites the transcript from that real run, which is the only way it is ever regenerated.
 """
+
+from __future__ import annotations
 
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from itertools import zip_longest
 from pathlib import Path
+from typing import NamedTuple, TypedDict
 
-REPO = Path(__file__).resolve().parent.parent
-TRANSCRIPT = REPO / "demo" / "transcript.json"
-PICTURE = REPO / "demo" / "terminal.svg"
-SVG_NS = {"svg": "http://www.w3.org/2000/svg"}
-ELLIPSIS = "…"
+from helpers import ROOT
 
-# Directories a fresh clone does not carry, so the copy does not either.
-SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "runs", "build", "dist"}
-
-# The harness runs tests in a staging dir under the system temp dir, and the
-# path shows up in a failing test's traceback.
-STAGING = re.compile(r"(/private)?(/var/folders/[^\s\"]+?|/tmp)/tmp[A-Za-z0-9_]+")
-DURATION = re.compile(r"^(Ran \d+ tests? in )[0-9.]+s$", re.M)
-
-# Python 3.11 and up underline the failing expression under the source line
-# of a traceback frame; older versions print no such row. The underline is
-# indented, is made only of spaces, tildes and carets, and carries at least
-# one caret.
-TRACEBACK_HEAD = "Traceback (most recent call last):"
-UNDERLINE = re.compile(r"^ +[ ~^]*\^[ ~^]*$")
+TRANSCRIPT = ROOT / "demo" / "transcript.json"
+PICTURE = ROOT / "demo" / "terminal.svg"
+NOT_COPIED = (".git", "__pycache__", "*.egg-info", "build", "dist", ".venv", "runs")
+SVG = "{http://www.w3.org/2000/svg}"
+STAGING = re.compile(rf"(/private)?{re.escape(tempfile.gettempdir())}/tmp\w+")
+DURATION = re.compile(r"^(Ran \d+ tests? in )[\d.]+s$", re.MULTILINE)
 
 
-def drop_underlines(text: str) -> str:
-    """Remove the caret rows a 3.11+ traceback draws, and nothing else.
+class Entry(TypedDict):
+    """One recorded command, what it printed and its exit status."""
 
-    A row is dropped only inside a traceback block, only directly under an
-    indented row of that block, and only if it looks like an underline. A
-    line of spaces and tildes the command really printed is output, not
-    decoration, and is kept.
+    cmd: str
+    out: str
+    status: int
+
+
+class Drawn(NamedTuple):
+    """A command in the picture, and the rows of output below it."""
+
+    command: str
+    rows: list[str]
+
+
+def run_in(checkout: Path, command: str) -> Entry:
+    """Run a command with the Python this suite runs on, and hide what differs on every run."""
+    python = Path(sys.executable).parent
+    done = subprocess.run(
+        ["bash", "-c", command],
+        cwd=checkout,
+        env={**os.environ, "PATH": f"{python}{os.pathsep}{os.environ['PATH']}"},
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    out = done.stdout
+    for shown in (str(checkout.resolve()), str(checkout)):  # macOS: /var is /private/var
+        out = out.replace(shown, "/path/to/checkout")
+    out = DURATION.sub(r"\g<1>0.000s", STAGING.sub("/path/to/staging", out))
+    return {"cmd": command, "out": out.rstrip("\n"), "status": done.returncode}
+
+
+def replay(entries: list[Entry]) -> list[Entry]:
+    """Run every command in a throwaway copy and return what it really did."""
+    with tempfile.TemporaryDirectory() as folder:
+        checkout = Path(folder) / "agent-eval-harness"
+        shutil.copytree(ROOT, checkout, ignore=shutil.ignore_patterns(*NOT_COPIED))
+        return [run_in(checkout, entry["cmd"]) for entry in entries]
+
+
+def picture() -> list[Drawn]:
+    """Read the commands in the picture, title bar aside.
+
+    A command starts with a prompt; when it is wrapped, each row but the last ends in a backslash
+    and the next one is indented by four spaces.
     """
-    kept, in_traceback, under_frame = [], False, False
-    for line in text.splitlines():
-        if line.strip() == TRACEBACK_HEAD:
-            in_traceback = True
-        elif in_traceback and line.strip() and not line.startswith(" "):
-            in_traceback = False  # the exception line closes the block
-        if in_traceback and under_frame and UNDERLINE.match(line):
+    drawn: list[Drawn] = []
+    for text in ET.parse(PICTURE).getroot().iter(f"{SVG}text"):
+        spans = list(text.iter(f"{SVG}tspan"))
+        row = text.text or ""
+        if text.get("font-size"):
             continue
-        kept.append(line)
-        under_frame = bool(line.strip()) and line.startswith(" ")
-    return "\n".join(kept)
-
-
-def normalize(text: str, copy_root: Path) -> str:
-    """Strip out everything that is about this machine rather than the run."""
-    for root in (str(copy_root.resolve()), str(copy_root)):
-        text = text.replace(root, "/path/to/checkout")
-    text = STAGING.sub("/path/to/staging", text)
-    text = DURATION.sub(r"\g<1>0.000s", text)
-    return drop_underlines(text).strip()
-
-
-def run_transcript(copy_root: Path) -> list:
-    entries = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
-    actual = []
-    for entry in entries:
-        proc = subprocess.run(
-            ["bash", "-c", entry["cmd"]], cwd=str(copy_root),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
-        actual.append({"cmd": entry["cmd"],
-                       "out": normalize(proc.stdout, copy_root),
-                       "status": proc.returncode})
-    return entries, actual
-
-
-def picture_rows() -> list:
-    """The drawn rows of the picture, in order, as (kind, text).
-
-    kind is "cmd" for a prompt row, "cmd-cont" for a wrapped continuation,
-    and "out" for anything else. The window chrome is the one text element
-    that carries its own font-size, so it is the one that is not a row.
-    """
-    root = ET.parse(PICTURE).getroot()
-    rows = []
-    for element in root.findall("svg:text", SVG_NS):
-        if element.get("font-size") is not None:
-            continue
-        tspans = element.findall("svg:tspan", SVG_NS)
-        if tspans:
-            rows.append(("cmd", tspans[-1].text or ""))
-            continue
-        text = element.text or ""
-        if element.get("class") == "cmd" and text.startswith("    "):
-            rows.append(("cmd-cont", text[4:]))
+        if spans:
+            drawn.append(Drawn(spans[-1].text or "", []))
+        elif text.get("class") == "cmd":
+            start = drawn.pop().command.removesuffix("\\")
+            drawn.append(Drawn(start + row.strip(), []))
         else:
-            rows.append(("out", text))
-    return rows
+            drawn[-1].rows.append(row)
+    return drawn
 
 
-def rejoin(chunks: list) -> str:
-    """Undo the wrap: continuation rows end in ` \\` and rejoin on one space."""
-    return " ".join(c[:-2] if c.endswith(" \\") else c for c in chunks)
+def full_line(row: str | None, line: str | None) -> str | None:
+    """The printed line a row stands for: itself, or the line it starts when it ends in dots."""
+    cut = row is not None and row.endswith("\u2026") and (line or "").startswith(row[:-1])
+    return line if cut else row
 
 
-def shows(drawn: str, real: str) -> bool:
-    """True if the drawn row is the real line, or it end-trimmed with one ellipsis."""
-    if drawn == real:
-        return True
-    head = drawn[: -len(ELLIPSIS)]
-    return (drawn.endswith(ELLIPSIS) and drawn.count(ELLIPSIS) == 1
-            and len(head) < len(real) and real.startswith(head))
+class TestDemoTranscript(unittest.TestCase):
+    recorded: list[Entry]
+    replayed: list[Entry]
 
-
-class NormalizeTest(unittest.TestCase):
-    """The normalizer may only hide traceback decoration, never real output."""
-
-    def test_a_printed_line_of_spaces_and_tildes_is_kept(self):
-        printed = "grade: arm-b hidden tests FAIL\n    ~~~~~~~~\nRan 5 tests\n"
-        self.assertIn("    ~~~~~~~~", normalize(printed, REPO))
-
-    def test_a_3_11_underline_in_a_traceback_is_dropped(self):
-        failure = ("Traceback (most recent call last):\n"
-                   '  File "/path/to/staging/test_wrap_edges.py", line 15, in test_x\n'
-                   "    self.assertEqual(wrap(\"ab\", 5), [\"ab\"])\n"
-                   "    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^\n"
-                   "AssertionError: Lists differ\n")
-        self.assertNotIn("^", normalize(failure, REPO))
-
-
-class TranscriptTest(unittest.TestCase):
-    def test_every_entry_replays_to_the_recorded_output_and_status(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            copy = Path(tmp) / "checkout"
-            shutil.copytree(REPO, copy,
-                            ignore=shutil.ignore_patterns(*SKIP_DIRS, "*.pyc"))
-            recorded, actual = run_transcript(copy)
-
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.recorded = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
+        cls.replayed = replay(cls.recorded)
         if os.environ.get("UPDATE_DEMO_TRANSCRIPT") == "1":
-            TRANSCRIPT.write_text(json.dumps(actual, indent=2) + "\n", encoding="utf-8")
-            self.skipTest("rewrote demo/transcript.json from the real run")
+            TRANSCRIPT.write_text(json.dumps(cls.replayed, indent=2) + "\n", encoding="utf-8")
+            cls.recorded = cls.replayed
 
-        self.assertEqual(len(recorded), len(actual))
-        for was, is_now in zip(recorded, actual):
-            with self.subTest(was["cmd"]):
-                self.assertEqual(was["out"], is_now["out"])
-                self.assertEqual(was["status"], is_now["status"])
+    def test_each_command_prints_exactly_what_was_recorded(self) -> None:
+        self.assertEqual(len(self.replayed), len(self.recorded))
+        for want, got in zip(self.recorded, self.replayed):
+            with self.subTest(command=want["cmd"]):
+                self.assertEqual(got["out"], want["out"])
+                self.assertEqual(got["status"], want["status"])
 
+    def test_the_transcript_holds_no_machine_path(self) -> None:
+        text = TRANSCRIPT.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"/(Users|home|tmp)/|/var/folders|/private/var")
 
-class PictureTest(unittest.TestCase):
-    """Every row of demo/terminal.svg, walked against the transcript in order.
-
-    The picture may show fewer entries than the transcript holds, but it may
-    stop only where one command's output ends and the next begins, and no row
-    it draws may be one the run never printed.
-    """
-
-    def test_the_picture_draws_the_transcript_and_nothing_else(self):
-        entries = json.loads(TRANSCRIPT.read_text(encoding="utf-8"))
-        rows = picture_rows()
-        self.assertTrue(rows, "the picture has no rows")
-
-        at = 0
-        for entry in entries:
-            if at == len(rows):
-                break  # the picture stopped at a command boundary, which is allowed
-            kind, text = rows[at]
-            self.assertEqual(kind, "cmd", "row %d starts an entry, so it must be a command row" % (at + 1))
-            chunks, at = [text], at + 1
-            while at < len(rows) and rows[at][0] == "cmd-cont":
-                chunks.append(rows[at][1])
-                at += 1
-            self.assertEqual(rejoin(chunks), entry["cmd"],
-                             "rows %d-%d do not rejoin into the command that was run" % (at - len(chunks) + 1, at))
-
-            for line in [l for l in entry["out"].splitlines() if l.strip()]:
-                self.assertLess(at, len(rows),
-                                "the picture stops mid-command, before the output line %r" % line)
-                drawn = rows[at][1]
-                self.assertTrue(shows(drawn, line),
-                                "row %d draws %r, but the run printed %r there" % (at + 1, drawn, line))
-                at += 1
-
-        self.assertEqual(at, len(rows),
-                         "rows %d onward are drawn but the transcript never produced them" % (at + 1))
+    def test_the_picture_draws_the_first_commands_with_all_they_printed(self) -> None:
+        drawn = picture()
+        self.assertTrue(0 < len(drawn) <= len(self.recorded))
+        for (command, rows), entry in zip(drawn, self.recorded):
+            with self.subTest(command=command):
+                self.assertEqual(command, entry["cmd"])
+                printed = [line for line in entry["out"].splitlines() if line.strip()]
+                shown = [full_line(row, line) for row, line in zip_longest(rows, printed)]
+                self.assertEqual(shown, printed)
 
 
 if __name__ == "__main__":

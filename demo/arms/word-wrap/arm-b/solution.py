@@ -1,17 +1,16 @@
-def wrap(text, width):
+"""Word wrap, one of two attempts at SPEC.md."""
+
+
+def wrap(text: str, width: int) -> list[str]:
     """Greedy word wrap. See SPEC.md for the rules this implements."""
     if width < 1:
         raise ValueError("width must be positive")
 
-    chunks = []
+    chunks: list[str] = []
     for word in text.split():
-        while len(word) > width:
-            chunks.append(word[:width])
-            word = word[width:]
-        if word:
-            chunks.append(word)
+        chunks.extend(word[start : start + width] for start in range(0, len(word), width))
 
-    lines = []
+    lines: list[str] = []
     for chunk in chunks:
         if lines and len(lines[-1]) + 1 + len(chunk) <= width:
             lines[-1] += " " + chunk

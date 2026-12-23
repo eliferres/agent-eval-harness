@@ -44,8 +44,9 @@ The full demo runs offline from a fresh clone, with no model calls: two
 canned arms are checked in, one of them subtly wrong. Walk it below.
 
 The layout is small. `agent_eval.py` is the CLI with the six subcommands
-and `eval_harness.py` is the core: staging, hashing, shuffle, scorecard,
-the four legs. `demo/tasks/word-wrap/` is a worked task fixture, spec,
+and the package `eval_harness/` is the core, one module per job: staging,
+hashing, shuffle, scorecard, ledger, the four legs.
+`demo/tasks/word-wrap/` is a worked task fixture, spec,
 brief, visible and hidden tests and seed; `demo/arms/word-wrap/` holds
 the two canned arms, arm B failing one hidden edge case; and
 `demo/scorecard-filled.md` is a filled scorecard so the flow runs with no
@@ -65,6 +66,8 @@ discovery, so a test file has to be named `test*.py` and every subfolder
 holding one needs an `__init__.py`; anything else never runs, and `grade`
 warns on standard error about each hidden file discovery will skip that
 looks like tests, by a name containing "test" or an import of unittest.
+Tests that an arm brings along do not run either, and a skipped test does
+not count: a leg needs at least one test of the task that ran and passed.
 
 **Two blind arms.** Two independent attempts at the same spec, each just
 a directory of output plus a `meta.json` naming its author. Blindness is
@@ -217,8 +220,9 @@ becomes theatre:
 2. **`grade` refuses a contaminated arm.** Every file in the arm is
    content-hashed against every hidden test, with blank lines and
    trailing whitespace normalized away so a reformatted copy still
-   matches. A leak is recorded and the hidden run is skipped, so a
-   contaminated arm can never accumulate a green hidden leg.
+   matches. A file that `visible-tests/` holds as well is not hidden, so
+   an arm may keep it. A leak is recorded and the hidden run is skipped,
+   so a contaminated arm can never accumulate a green hidden leg.
 3. **The unblinding is auditable.** The seed lives in `task.json`, and
    the shuffle is seeded from it plus the arm ids, so re-running `pack`
    reproduces the mapping exactly and a different pair of arms does not
@@ -276,7 +280,11 @@ forever the moment its directory is deleted.
   need the runner in `eval_harness.run_tests` swapped for their own command.
 - One test run gets 300 seconds. An arm that hangs is killed at the limit
   and its leg goes red with "timed out"; a suite that legitimately takes
-  longer needs `TEST_TIMEOUT` in `eval_harness.py` raised.
+  longer needs `TEST_TIMEOUT` in `eval_harness/runner.py` raised.
+- A file in a test folder replaces the arm's file of the same name. A
+  reference `solution.py` left in `hidden-tests/` is graded in place of
+  the arm's own, so keep it somewhere else. `grade` warns when that
+  happens.
 - The harness is not a sandbox, and an arm's code is trusted that far. It
   runs in the same process as the test runner that judges it, so an arm
   written to defeat the harness defeats it: eight lines replacing

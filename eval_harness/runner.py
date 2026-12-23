@@ -1,0 +1,109 @@
+"""Running one folder of tests against one arm, in a throwaway copy and a process of its own."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import IO
+
+from .discovery import discovered
+from .files import META, fingerprints, stage
+from .records import Result, now
+
+TEST_TIMEOUT = 300  # seconds for one run; without a limit, an arm that hangs holds a CI job open
+
+LOG_LINES = 25  # kept from the end of a run's output: the last failure and the summary
+LOG_BYTES = 1024 * 1024  # read back from each stream, however much an arm printed
+
+# These name the folder the harness was started in, from where an arm could find the hidden tests.
+CWD_VARIABLES = ("PWD", "OLDPWD")
+
+# The same log from every Python: no caret rows in a traceback, no colour codes.
+PLAIN_LOG = {"PYTHONNODEBUGRANGES": "1", "PYTHON_COLORS": "0"}
+
+
+def _command(staged: Path, count_file: Path, tests: list[str]) -> list[str]:
+    child = Path(__file__).with_name("child.py").read_text(encoding="utf-8")
+    return [sys.executable, "-c", child, str(staged), str(count_file), *tests]
+
+
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    """End the child and everything it started, so that nothing of one run meets the next."""
+    process.kill()
+    # Windows has no process groups. Elsewhere, the errors mean that all of the group has ended.
+    with contextlib.suppress(AttributeError, ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def _wait(process: subprocess.Popen[bytes], timeout: float) -> int | None:
+    """Return the child's exit status, or None when it did not end in time."""
+    try:
+        return process.wait(timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    finally:
+        _kill(process)
+
+
+def _end_of(stream: IO[bytes]) -> str:
+    size = stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, size - LOG_BYTES))
+    return stream.read().decode("utf-8", errors="replace").strip()
+
+
+def _run(command: list[str], cwd: str, timeout: float) -> tuple[int | None, str]:
+    """Run a command and return its exit status, None when it was killed, and the end of its log.
+
+    It writes to files, not pipes: a pipe stays open for as long as anything the arm started still
+    holds it, and the harness would wait for that instead of for the tests.
+    """
+    environment = {name: os.environ[name] for name in os.environ if name not in CWD_VARIABLES}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        with subprocess.Popen(
+            command,
+            cwd=cwd,
+            env={**environment, **PLAIN_LOG},
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        ) as process:
+            status = _wait(process, timeout)
+        lines = "\n".join(filter(None, (_end_of(out), _end_of(err)))).splitlines()
+    return status, "\n".join(lines[-LOG_LINES:])
+
+
+def _count(count_file: Path) -> int:
+    """Read how many tests ran. The child writes it last, so a run that was cut short has none.
+
+    It is not read from the log, where an arm that prints "Ran 5 tests" would be believed.
+    """
+    text = count_file.read_text(encoding="utf-8") if count_file.exists() else ""
+    return int(text) if text.isdecimal() else 0
+
+
+def run_tests(arm_dir: Path, tests_dir: Path, timeout: float = TEST_TIMEOUT) -> Result:
+    """Run a folder of tests against an arm and return what happened.
+
+    Both are copied into a throwaway folder, the tests last so that they win a clash of names. The
+    arm never gains a copy of the tests, and nothing is copied back.
+    """
+    rests_on = fingerprints(arm_dir, tests_dir)
+    with tempfile.TemporaryDirectory() as staged, tempfile.TemporaryDirectory() as scratch:
+        stage(arm_dir, Path(staged), skip_meta=False)
+        # The arm's own metadata goes; a data file of that name in a subfolder is part of its work.
+        Path(staged, META).unlink(missing_ok=True)
+        stage(tests_dir, Path(staged), skip_meta=False)
+        count_file = Path(scratch, "ran")
+        command = _command(Path(staged), count_file, discovered(tests_dir))
+        status, log = _run(command, scratch, timeout)
+        ran = _count(count_file)
+    if status is None:
+        log = f"the test run was killed after {timeout} seconds without finishing"
+        return {"ok": False, "ran": 0, "timed_out": True, "output": log, "at": now(), **rests_on}
+    return {"ok": status == 0 and ran > 0, "ran": ran, "output": log, "at": now(), **rests_on}
