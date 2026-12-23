@@ -125,8 +125,13 @@ def cmd_pack(args: argparse.Namespace) -> int:
     arms = [load_arm(arm, runs) for arm in args.arms]
     # The ledger is held from here on, so the packet on disk is the one whose key it holds.
     with harness.open_ledger(runs, task["name"]) as ledger:
-        packet = ledger["packet"] = harness.build_packet(task, arms, runs)
-        ledger["scorecard"] = None  # a card filed so far was written about another packet
+
+        def forget() -> None:
+            """Take the last packet, and the card about it, out of the ledger on disk."""
+            ledger["packet"] = ledger["scorecard"] = None
+            harness.save_ledger(runs, task["name"], ledger)
+
+        packet = ledger["packet"] = harness.build_packet(task, arms, runs, forget)
     print(f"pack: {packet['packet']}")
     print(
         "pack: give the judge that directory and nothing above it; "

@@ -38,6 +38,14 @@ def load_ledger(runs_dir: Path, task_name: str) -> Ledger:
     return cast(Ledger, ledger)
 
 
+def save_ledger(runs_dir: Path, task_name: str, ledger: Ledger) -> None:
+    """Write the ledger beside the last one and rename it over that: no reader sees half of it."""
+    path = ledger_path(runs_dir, task_name)
+    draft = path.with_name(f"{path.name}.new")
+    draft.write_text(json.dumps(ledger, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    draft.replace(path)
+
+
 def _is_ledger(path: Path) -> bool:
     """Whether a file holds a ledger, of this version or an earlier one."""
     try:
@@ -80,9 +88,8 @@ def _take(lock: Path, wait: float) -> None:
 def open_ledger(runs_dir: Path, task_name: str, wait: float = LOCK_WAIT) -> Iterator[Ledger]:
     """Yield a task's ledger to change, and save it when the block ends without an error.
 
-    The new ledger is written to a lock file that one command at a time can hold, and that file is
-    then renamed over the old one. So two arms can be graded at once and neither result is lost,
-    and no reader ever sees half a ledger.
+    One command at a time can hold the lock file, so two arms can be graded at once and neither
+    result is lost.
     """
     path = ledger_path(runs_dir, task_name)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,12 +98,9 @@ def open_ledger(runs_dir: Path, task_name: str, wait: float = LOCK_WAIT) -> Iter
     try:
         ledger = load_ledger(runs_dir, task_name)
         yield ledger
-        text = json.dumps(ledger, indent=2, sort_keys=True) + "\n"
-        lock.write_text(text, encoding="utf-8")
-        lock.replace(path)
-    except BaseException:
+        save_ledger(runs_dir, task_name, ledger)
+    finally:
         lock.unlink(missing_ok=True)
-        raise
 
 
 def record_result(

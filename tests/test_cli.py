@@ -9,6 +9,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import (
     CARD,
@@ -190,6 +191,14 @@ class TestPackAndRecord(CommandTest):
         self.assert_error(self.run_cli("pack", *new), "to be a ledger")
         for solution in (self.runs / "t" / "packet").rglob("solution.py"):
             self.assertNotIn("X = 1", solution.read_text())
+
+    def test_a_stop_while_the_packet_is_replaced_leaves_no_key_to_it(self) -> None:
+        self.take_to_ship()
+        stopped = mock.patch("shutil.rmtree", side_effect=KeyboardInterrupt)
+        with stopped, self.assertRaises(KeyboardInterrupt):
+            self.run_cli("pack", self.arm_a, self.arm_b)
+        self.assertEqual((self.ledger()["packet"], self.ledger()["scorecard"]), (None, None))
+        self.assertEqual(self.run_cli("pack", self.arm_a, self.arm_b).status, 0)
 
     def test_a_card_is_filed_and_unblinded(self) -> None:
         self.run_cli("pack", self.arm_a, self.arm_b)

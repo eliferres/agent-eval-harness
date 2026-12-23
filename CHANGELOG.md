@@ -31,7 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `PYTHONOPTIMIZE` no longer reaches the tests. It took every bare `assert` out of them.
 - A result is tied to the files as they were before the run. An arm that changed while its tests ran was recorded with the hash of the new files.
 - Two commands can write one ledger at the same time. Before, one of the two results was lost, and a reader could meet half a file.
-- `pack` holds the ledger while it builds the packet, and leaves the last packet whole when it cannot read a file. Two at the same time, or one that failed, could leave the files of one pair of arms under the key of another.
+- `pack` holds the ledger while it builds the packet, and leaves the last packet whole when it cannot read a file. Two at the same time, or one that failed or was stopped, could leave the files of one pair of arms under the key of another.
 - A folder that the contamination check cannot read is an error. It was skipped, and the arm was called clean.
 - `grade` no longer refuses an arm that kept a helper from `visible-tests/` when `hidden-tests/` holds the same file, or an arm with a binary file that only looks like one of the hidden files.
 - A file named `meta.json` in a test folder or in a subfolder of an arm is there when the tests run, a link to one of the arm's own folders works, and a script in an arm stays executable and can import the module beside it.
