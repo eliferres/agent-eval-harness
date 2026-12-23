@@ -1,6 +1,6 @@
 # agent-eval-harness
 
-agent-eval-harness runs two blind attempts at one spec, holds tests the implementer never sees, and hands both to a judge who cannot tell whose work is whose. It is not a sandbox.
+agent-eval-harness runs two blind attempts at one spec, holds tests the implementer never sees, and hands both to a judge without saying whose work is whose. It is not a sandbox.
 
 [![ci](https://github.com/eliferres/agent-eval-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/eliferres/agent-eval-harness/actions/workflows/ci.yml)
 ![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
@@ -54,43 +54,50 @@ the two canned arms, arm B failing one hidden edge case; and
 `demo/scorecard-filled.md` is a filled scorecard so the flow runs with no
 judge. A run writes `runs/<task>/ledger.json`, the audit trail of
 results, seed, shuffle mapping and verdict, beside `runs/<task>/packet/`,
-the judge-facing packet that is anonymous by construction. `tests/` uses
-real fixtures in temp dirs, no mocks and no network.
+the packet for the judge. `tests/` uses real fixtures in temp dirs and
+no network.
 
 ## How a run works
 
 **A task is a directory, not a prompt.** `SPEC.md` says what to build.
 `visible-tests/` is what the implementer may run. `hidden-tests/` holds
-the edges it never sees. `judge-brief.md` says what quality means here,
-and is written before any arm runs, so the bar cannot be bent afterwards
-to fit whichever result you like. Both test folders are read by unittest
-discovery, so a test file has to be named `test*.py` and every subfolder
-holding one needs an `__init__.py`; anything else never runs, and `grade`
-warns on standard error about each hidden file discovery will skip that
-looks like tests, by a name containing "test" or an import of unittest.
-Tests that an arm brings along do not run either, and a skipped test does
-not count: a leg needs at least one test of the task that ran and passed.
+the edges it never sees. `judge-brief.md` says what quality means here.
+Write it, and the floor in `task.json`, before any arm runs, so that
+nobody fits the bar to a result. The harness watches only the tests for
+you: `ship` refuses a result when a test folder changed after the run,
+and says nothing when the spec, the brief or the floor did.
+
+A test file has to be named `test*.py`, and every subfolder holding one
+needs an `__init__.py`, as for unittest discovery. Anything else never
+runs, and `grade` warns on standard error about each hidden file that is
+left out and looks like tests, by a name containing "test" or an import
+of unittest. Tests that an arm brings along do not run either. A skipped
+test does not count, nor does one that failed as expected: a leg needs at
+least one test of the task that ran and passed.
 
 **Two blind arms.** Two independent attempts at the same spec, each just
 a directory of output plus a `meta.json` naming its author. Blindness is
 mechanical, not promised: hidden tests live outside the path an arm is
 ever given, and `grade` refuses an arm whose files hash-match any hidden
-test.
+test. An arm has to stand on its own, so one with a link to a folder
+outside of it is refused, and so is one with a `runs/` folder inside of
+it. Run the commands from somewhere else, or name another place for that
+folder with `--runs`.
 
-**A blind judge.** `pack` builds a judging packet: both arms with their
-identities stripped, shuffled into `submission-1` and `submission-2` by a
-deterministic shuffle seeded from the task file. The judge fills a
-scorecard. `record` unblinds it. Because the seed and the mapping are
-both written to the ledger, anyone can rerun the shuffle and confirm the
-unblinding was not invented after the fact.
+**A blind judge.** `pack` builds a judging packet: both arms without
+their names and their `meta.json`, shuffled into `submission-1` and
+`submission-2` by a deterministic shuffle seeded from the task file. The
+judge fills a scorecard. `record` unblinds it. Because the seed and the
+mapping are both written to the ledger, anyone can rerun the shuffle and
+confirm the unblinding was not invented after the fact.
 
 **The four-legged ship test.** An arm ships only when the visible tests
 pass, the hidden tests pass, the blind judge picked it or scored it at
-or above the task's floor (`record` refuses a card whose winner is
-scored below the other submission, so a pick never overrides the
-scores), and someone recorded a yes-or-no on whether
-the loser had ideas worth grafting. One command prints all four and
-refuses while any is red or unrecorded.
+or above `judge_floor` in `task.json`, a whole number from 0 to 10
+(`record` refuses a card whose winner is scored below the other
+submission, so a pick never overrides the scores), and someone recorded a
+yes-or-no on whether the loser had ideas worth grafting. One command
+prints all four and refuses while any is red or unrecorded.
 
 ## A run on the demo task
 
@@ -139,8 +146,11 @@ pack: give the judge that directory and nothing above it; the unblinding key is 
 ```
 
 Hand `runs/word-wrap/packet/` to any judge - a second model, a colleague,
-yourself tomorrow. It contains the spec, the brief, two anonymous
-submissions and the scorecard, and nothing that says which is which.
+yourself tomorrow. It contains the spec, the brief, the scorecard and two
+submissions without the arms' names and without any `meta.json`. No other
+file is checked for a name, so before the first leg delete from each arm
+whatever tells who wrote it, such as a chat log or a tool's settings
+folder.
 
 **4. File the scorecard and unblind.** The repo ships one already filled
 in, so the demo needs no judge:
@@ -232,8 +242,9 @@ becomes theatre:
 4. **`ship` treats unrecorded as red.** A leg nobody ran and a leg that
    failed print the same verdict: no ship.
 5. **A result is tied to the code and the tests it was recorded
-   against.** Each test leg stores a sha256 over the arm's file names and
-   bytes and another over the test folder it ran, and `pack` stores the
+   against.** Each test leg stores a sha256 over the arm (the name and the
+   bytes of each file, whether it can be executed, and the links to
+   folders) and another over the test folder it ran, and `pack` stores the
    arm hash for each arm it puts in the packet, which is what the blind
    judge and graft legs rest on. `ship` recomputes them all and refuses,
    non-zero, when the arm was edited after a leg passed or after the
@@ -242,12 +253,12 @@ becomes theatre:
    against a stand-in test set does not survive the real tests being put
    back. A result or a packet carrying no fingerprint at all is refused
    the same way, as unverifiable rather than trusted, with a line saying
-   what to re-run. The hash reads content only, never mtimes, so a run
-   that is copied file for file still verifies. `ship` also checks that
-   the directory you name is the directory the legs were run against,
-   resolved, so a copy of an arm made somewhere else cannot answer for
-   the original, and holds the filed scorecard to the checks `record`
-   makes, so a card filed by an earlier version cannot skip them.
+   what to re-run. The hash leaves out times, so a file that was only
+   touched is no change. `ship` also checks that the directory you name is
+   the directory the legs were run against, resolved, so a copy of an arm
+   made somewhere else cannot answer for the original, and holds the filed
+   scorecard to the checks `record` makes, so a card filed by an earlier
+   version cannot skip them.
 
 ## Why two arms and a stripped packet
 
@@ -256,8 +267,8 @@ The cheap version of this - ask the model whether its own answer is good
 produced the belief that the bug is fine. Comparison sidesteps that. A
 judge asked "which of these two is better, and why" is answering a
 question its own output cannot fully bias, and the hidden tests catch the
-class of error that neither arm nor judge thought about. Stripping the
-identities costs one shuffle and removes the largest remaining thumb on
+class of error that neither arm nor judge thought about. Leaving out
+the names costs one shuffle and removes the largest remaining thumb on
 the scale: knowing which submission is the house favourite.
 
 The graft leg exists because a two-arm run throws away half its work by
@@ -266,9 +277,10 @@ forever the moment its directory is deleted.
 
 ## Limitations
 
-- The harness enforces the blindness of files, not of minds. A judge that
-  also wrote one arm will often recognise its own style, and a human
-  reviewer who watched the run knows exactly which is which.
+- The harness keeps the arms' names and `meta.json` from the judge, and
+  nothing else. A judge that also wrote one arm will often recognise its
+  own style, and a human reviewer who watched the run knows exactly which
+  is which.
 - Two arms is a comparison, not a distribution. It tells you which of two
   attempts is better, never how good either is in absolute terms, and a
   single judge on a single pair is a noisy signal.
@@ -282,11 +294,17 @@ forever the moment its directory is deleted.
   need the runner in `eval_harness.run_tests` swapped for their own command.
 - One test run gets 300 seconds. An arm that hangs is killed at the limit
   and its leg goes red with "timed out"; a suite that legitimately takes
-  longer needs `TEST_TIMEOUT` in `eval_harness/runner.py` raised.
-- A file in a test folder replaces the arm's file of the same name. A
+  longer needs `TEST_TIMEOUT` in `eval_harness/runner.py` raised. What an
+  arm starts is ended with its run, except a process that moved to a
+  session of its own.
+- A file in a test folder replaces the arm's file of the same name, and a
+  Python module there replaces the arm's module or package of that name. A
   reference `solution.py` left in `hidden-tests/` is graded in place of
   the arm's own, so keep it somewhere else. `grade` warns when that
   happens.
+- A scorecard does not say which packet it was written about. `record`
+  takes an old card for a new packet of the same task, so have the judge
+  read every new packet.
 - The harness is not a sandbox, and an arm's code is trusted that far. It
   runs in the same process as the test runner that judges it, so an arm
   written to defeat the harness defeats it: eight lines replacing
