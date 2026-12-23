@@ -17,6 +17,8 @@ TYPE_CHECKING = False  # what a type checker looks for, without loading typing
 if TYPE_CHECKING:
     from typing import Any
 
+_open = open  # the arm or a test can replace the one in builtins, and the report comes after them
+
 __unittest = True  # unittest leaves the frames of a module that says so out of a traceback
 
 
@@ -109,7 +111,7 @@ def main() -> int:
     suite = unittest.TestSuite(load(staged, file) for file in files)
     result: Any = unittest.TextTestRunner(verbosity=2, resultclass=ById).run(suite)
     passed = result.wasSuccessful()
-    with open(report, "w", encoding="utf-8") as file:
+    with _open(report, "w", encoding="utf-8") as file:
         file.write(f"{result.ran} {'passed' if passed else 'failed'}")
     return 0 if passed else 1
 

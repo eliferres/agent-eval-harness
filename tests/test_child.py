@@ -119,6 +119,11 @@ class TestChild(FolderTest):
         self.assertEqual((status, report), (1, "1 failed"))
         self.assertIn("ImportError: Expected `test_given` to be the task's, got `", log)
 
+    def test_the_report_is_written_when_open_was_replaced(self) -> None:
+        self.write("solution.py", f"import builtins\n\nbuiltins.open = None\n{RIGHT}")
+        self.write("test_given.py", HIDDEN_TEST)
+        self.assertEqual(self.child("test_given.py")[:2], (0, "1 passed"))
+
     def test_a_load_tests_function_gets_what_discovery_would_hand_it(self) -> None:
         choose = "\n\ndef load_tests(loader, tests, pattern):\n"
         choose += "    return tests if pattern == 'test*.py' else unittest.TestSuite()\n"
