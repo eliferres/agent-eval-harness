@@ -21,7 +21,16 @@ from eval_harness import (
     run_tests,
     stale_results,
 )
+from eval_harness.files import accepted_fingerprints
+from eval_harness.ledger import LEG_TESTS
 from eval_harness.records import LegName
+
+CHANGED = [
+    "arm-a changed after the visible tests leg tested it - re-run the legs",
+    "arm-a changed after the blindness check leg tested it - re-run the legs",
+    "arm-a changed after the hidden tests leg tested it - re-run the legs",
+    "arm-a changed after the judging packet was built - re-run pack and record",
+]
 
 
 class EvidenceTest(FolderTest):
@@ -45,6 +54,10 @@ class EvidenceTest(FolderTest):
         for leg, result in results.items():
             record_result(self.ledger_now, self.arm_a, leg, result, self.task_dir)
 
+    def legs(self) -> dict[LegName, Result]:
+        arm = self.ledger_now["arms"]["arm-a"]
+        return {"visible": arm["visible"], "blindness": arm["blindness"], "hidden": arm["hidden"]}
+
     def pack(self) -> None:
         self.ledger_now["packet"] = build_packet(self.task, [self.arm_a, self.arm_b], self.runs)
 
@@ -62,22 +75,34 @@ class TestStaleResults(EvidenceTest):
     def test_an_arm_with_no_result_has_nothing_to_be_stale(self) -> None:
         self.assertEqual(self.stale(self.arm("arm-c")), [])
 
-    def test_an_edit_to_the_arm_outruns_every_leg_and_the_packet(self) -> None:
+    def test_an_arm_that_was_never_packed_has_its_legs_checked(self) -> None:
+        self.ledger_now["packet"] = None
+        self.assertEqual(self.stale(), [])
         self.write("arm-a/solution.py", WRONG)
-        self.assertEqual(
-            self.stale(),
-            [
-                "arm-a changed after the visible tests leg tested it - re-run the legs",
-                "arm-a changed after the blindness check leg tested it - re-run the legs",
-                "arm-a changed after the hidden tests leg tested it - re-run the legs",
-                "arm-a changed after the judging packet was built - re-run pack and record",
-            ],
-        )
+        self.assertEqual(self.stale(), CHANGED[:3])
+
+    def test_an_edit_to_the_arm_outruns_every_leg_and_the_packet(self) -> None:
+        (self.arm_a / "solution.py").chmod(0o755)
+        self.assertEqual(self.stale(), CHANGED)
         self.run_legs()
-        self.assertEqual(
-            self.stale(),
-            ["arm-a changed after the judging packet was built - re-run pack and record"],
-        )
+        self.pack()
+        self.write("arm-a/solution.py", WRONG)
+        self.assertEqual(self.stale(), CHANGED)
+        self.run_legs()
+        self.assertEqual(self.stale(), CHANGED[3:])
+
+    def test_a_ledger_from_version_1_2_0_holds_until_the_bytes_change(self) -> None:
+        for leg, result in self.legs().items():
+            result["fingerprint"] = accepted_fingerprints(self.arm_a)[1]
+            result["tests_fingerprint"] = accepted_fingerprints(self.task_dir / LEG_TESTS[leg])[1]
+        packet = self.ledger_now["packet"]
+        assert packet is not None
+        for arm in (self.arm_a, self.arm_b):
+            packet["fingerprints"][arm.name] = accepted_fingerprints(arm)[1]
+            (arm / "solution.py").chmod(0o755)
+        self.assertEqual(self.stale(), [])
+        self.write("arm-a/solution.py", WRONG)
+        self.assertEqual(self.stale(), CHANGED)
 
     def test_an_edit_to_the_hidden_tests_outruns_the_legs_that_read_them(self) -> None:
         self.write("task/hidden-tests/test_value.py", VISIBLE_TEST)

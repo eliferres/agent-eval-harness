@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from .files import arm_fingerprint
+from .files import accepted_fingerprints
 from .ledger import LEG_TESTS
 from .records import SUBMISSIONS, Ledger, LegName, Result
 from .scorecard import check_card
@@ -20,7 +20,11 @@ TEST_TITLES = {VISIBLE: "visible tests", HIDDEN: "hidden tests"}
 
 
 def _stale_leg(
-    arm_id: str, leg: LegName, result: Result, arm_now: str, tests_now: dict[str, str]
+    arm_id: str,
+    leg: LegName,
+    result: Result,
+    arm_now: tuple[str, str],
+    tests_now: dict[str, tuple[str, str]],
 ) -> str | None:
     """Say why a result does not describe the files as they are now, or return None."""
     title, tests = LEG_TITLES[leg], LEG_TESTS[leg]
@@ -29,14 +33,14 @@ def _stale_leg(
             f"{arm_id} has a {title} result with no fingerprint, so it cannot be verified - "
             "re-run the legs"
         )
-    if result["fingerprint"] != arm_now:
+    if result["fingerprint"] not in arm_now:
         return f"{arm_id} changed after the {title} leg tested it - re-run the legs"
     if not result.get("tests_fingerprint"):
         return (
             f"{arm_id} has a {title} result with no fingerprint of the tests it ran, so it cannot "
             "be verified - re-run the legs"
         )
-    if result["tests_fingerprint"] != tests_now[tests]:
+    if result["tests_fingerprint"] not in tests_now[tests]:
         return (
             f"{arm_id}: the {TEST_TITLES[tests]} changed after the {title} leg ran them - "
             "re-run the legs"
@@ -55,7 +59,7 @@ def _stale_packed_arm(arm_id: str, folder: str, seen: str | None) -> str | None:
         return (
             f"{arm_id} went into the judging packet and is not on disk now - re-run pack and record"
         )
-    if arm_fingerprint(Path(folder)) != seen:
+    if seen not in accepted_fingerprints(Path(folder)):
         return f"{arm_id} changed after the judging packet was built - re-run pack and record"
     return None
 
@@ -92,8 +96,8 @@ def stale_results(ledger: Ledger, arm_id: str, given_dir: Path, task_dir: Path) 
             f"{arm_id} was tested at `{tested}`, not at `{given}` - "
             "re-run the legs against this directory"
         ]
-    arm_now = arm_fingerprint(given_dir)
-    tests_now = {folder: arm_fingerprint(task_dir / folder) for folder in TEST_TITLES}
+    arm_now = accepted_fingerprints(given_dir)
+    tests_now = {folder: accepted_fingerprints(task_dir / folder) for folder in TEST_TITLES}
     legs = [_stale_leg(arm_id, leg, result, arm_now, tests_now) for leg, result in recorded.items()]
     return list(filter(None, [*legs, *_stale_packet(ledger, arm_id, given_dir)]))
 

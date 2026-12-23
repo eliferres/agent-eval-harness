@@ -17,9 +17,10 @@ def content_hash(path: Path) -> str | None:
     catches the copy, which is the leak that really happens. Two files with nothing in them, such
     as empty __init__.py files, say nothing about where either came from.
     """
-    lines = [line.rstrip() for line in path.read_bytes().splitlines()]
-    body = b"\n".join(filter(None, lines))
-    return hashlib.sha256(body).hexdigest() if body else None
+    # "surrogateescape" keeps every byte that is not UTF-8, so two binary files stay different.
+    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    body = "\n".join(filter(None, map(str.rstrip, text.splitlines())))
+    return hashlib.sha256(body.encode("utf-8", "surrogateescape")).hexdigest() if body else None
 
 
 def contamination(arm_dir: Path, hidden_dir: Path, visible_dir: Path | None = None) -> list[str]:

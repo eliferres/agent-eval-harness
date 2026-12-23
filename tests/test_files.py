@@ -8,8 +8,8 @@ from pathlib import Path
 
 from helpers import RIGHT, WRONG, FolderTest
 
-from eval_harness import META, arm_fingerprint, iter_files, stage
-from eval_harness.files import iter_all_files, read_json
+from eval_harness import META, arm_fingerprint, iter_files, replaced, stage
+from eval_harness.files import accepted_fingerprints, iter_all_files, make_way, read_json
 
 
 def names(paths: list[Path], root: Path) -> list[str]:
@@ -28,21 +28,45 @@ class TestWalk(FolderTest):
         arm = self.arm(".git/checkout/__pycache__/arm-a")
         self.assertEqual(names(list(iter_files(arm)), arm), [META, "solution.py"])
 
-    def test_a_linked_folder_is_walked_like_any_other(self) -> None:
+    def test_a_file_behind_a_link_is_listed_once_and_where_it_lies(self) -> None:
         arm = self.arm()
-        shared = self.write("shared/helper.py", "").parent
-        (arm / "lib").symlink_to(shared, target_is_directory=True)
-        self.assertIn("lib/helper.py", names(list(iter_files(arm)), arm))
+        (arm / "loop").symlink_to(arm, target_is_directory=True)
+        for number in range(10):
+            self.write(f"arm-a/{number}/x", "")
+            for name in ("one", "two"):
+                link = arm / str(number) / name
+                link.symlink_to(f"../{(number + 1) % 10}", target_is_directory=True)
+        expected = [*(f"{number}/x" for number in range(10)), META, "solution.py"]
+        self.assertEqual(names(list(iter_files(arm)), arm), expected)
 
-    def test_a_link_back_to_a_folder_above_ends_the_walk_there(self) -> None:
+    def test_a_link_to_a_folder_outside_is_refused(self) -> None:
+        arm, link = self.arm(), self.root / "arm-a" / "both"
+        for target in (self.root, self.arm("arm-b"), self.arm("arm-a-2")):
+            link.symlink_to(target, target_is_directory=True)
+            message = f"^Expected `{link}` to lead to a folder inside `{arm}`, got `{target}` - "
+            for files in (iter_files, iter_all_files):
+                with self.assertRaisesRegex(ValueError, message):
+                    list(files(arm))
+            link.unlink()
+
+    def test_a_link_to_a_file_outside_is_a_file(self) -> None:
+        """A virtual environment holds one: its interpreter."""
         arm = self.arm()
-        (arm / "sub").mkdir()
-        (arm / "sub" / "loop").symlink_to(arm, target_is_directory=True)
-        self.assertEqual(names(list(iter_files(arm)), arm), [META, "solution.py"])
+        (arm / "python").symlink_to(self.write("bin/python", ""))
+        self.assertEqual(names(list(iter_files(arm)), arm), [META, "python", "solution.py"])
 
-    def test_a_link_to_nothing_is_not_a_file(self) -> None:
+    def test_a_link_into_a_folder_that_cannot_be_read_is_an_error(self) -> None:
+        arm, locked = self.arm(), self.write("locked/inner/x", "").parents[1]
+        (arm / "lib").symlink_to(locked / "inner", target_is_directory=True)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        with self.assertRaises(PermissionError):
+            list(iter_files(arm))
+
+    def test_a_link_that_leads_nowhere_is_not_a_file(self) -> None:
         arm = self.arm()
         (arm / "gone").symlink_to(self.root / "nowhere")
+        (arm / "itself").symlink_to("itself")
         self.assertEqual(names(list(iter_files(arm)), arm), [META, "solution.py"])
 
     @unittest.skipIf(os.geteuid() == 0, "root reads everything")
@@ -73,6 +97,18 @@ class TestStage(FolderTest):
         stage(self.arm(), self.root / "staged")
         self.assertTrue(os.access(self.root / "staged" / "run.sh", os.X_OK))
 
+    def test_a_link_leads_to_the_staged_folder(self) -> None:
+        arm = self.arm()
+        self.write("arm-a/src/deep/inner.py", "")
+        (arm / "lib").symlink_to(arm / "src", target_is_directory=True)
+        (arm / "src" / "deep" / "up").symlink_to("../..", target_is_directory=True)
+        alias = self.root / "alias"
+        alias.symlink_to(arm, target_is_directory=True)
+        for name, source in (("staged", arm), ("staged-by-alias", alias)):
+            stage(source, self.root / name)
+            self.assertEqual(os.readlink(self.root / name / "lib"), "src")
+            self.assertEqual(os.readlink(self.root / name / "src" / "deep" / "up"), "../..")
+
     def test_a_staged_file_replaces_a_read_only_one(self) -> None:
         self.write("staged/solution.py", WRONG).chmod(0o444)
         stage(self.arm(), self.root / "staged")
@@ -84,6 +120,43 @@ class TestStage(FolderTest):
         self.assertEqual(
             names(list(iter_files(arm)), arm), ["copy/solution.py", META, "solution.py"]
         )
+
+
+class TestReplaced(FolderTest):
+    def test_a_test_file_is_listed_when_it_takes_the_place_of_other_work(self) -> None:
+        for own, test, listed in (
+            ("solution.py", "solution.py", True),
+            ("solution.py", "solution/__init__.py", True),
+            ("utils/__init__.py", "utils.py", True),
+            ("deep/utils/__init__.py", "deep/utils.py", True),
+            ("cases.json", "cases.json", True),
+            ("__init__.py", "__init__.py", True),
+            ("utils/words.txt", "utils.py", False),
+            ("cases/__init__.py", "cases.json", False),
+            ("deep/utils.py", "utils.py", False),
+        ):
+            with self.subTest(own=own, test=test):
+                arm = self.write(f"{own}-{test}/arm/{own}", "own").parents[own.count("/")]
+                tests = self.write(f"{own}-{test}/tests/{test}", "test").parents[test.count("/")]
+                self.assertEqual(replaced(arm, tests), [test] if listed else [])
+                (tests / test).write_text("own")
+                self.assertEqual(replaced(arm, tests), [])
+
+    def test_a_test_file_that_replaces_two_files_is_listed_once(self) -> None:
+        for path in ("arm/utils.py", "arm/utils/__init__.py", "tests/utils.py"):
+            self.write(path, path)
+        self.assertEqual(replaced(self.root / "arm", self.root / "tests"), ["utils.py"])
+
+
+class TestMakeWay(FolderTest):
+    def test_a_link_goes_and_what_lies_behind_it_stays(self) -> None:
+        arm = self.write("arm/lib/deep/kept.py", "own").parents[2]
+        (arm / "helpers").symlink_to("lib", target_is_directory=True)
+        (arm / "lib" / "inner").symlink_to("deep", target_is_directory=True)
+        tests = self.write("tests/helpers/inner/kept.py", "test").parents[2]
+        make_way(arm, tests)
+        self.assertFalse((arm / "helpers").is_symlink())
+        self.assertEqual((arm / "lib" / "inner" / "kept.py").read_text(), "own")
 
 
 class TestFingerprint(FolderTest):
@@ -103,6 +176,18 @@ class TestFingerprint(FolderTest):
         self.write("arm-a/solution.py", WRONG)
         self.assertNotEqual(arm_fingerprint(arm), before)
 
+    def test_it_moves_with_the_executable_bit_and_with_a_link(self) -> None:
+        arm = self.arm()
+        seen = {arm_fingerprint(arm)}
+        (arm / "solution.py").chmod(0o755)
+        seen.add(arm_fingerprint(arm))
+        for folder in ("one", "two"):
+            (arm / folder).mkdir()
+            (arm / "lib").unlink(missing_ok=True)
+            (arm / "lib").symlink_to(folder, target_is_directory=True)
+            seen.add(arm_fingerprint(arm))
+        self.assertEqual(len(seen), 4)
+
     def test_it_moves_when_one_file_is_folded_into_the_next(self) -> None:
         arm = self.arm()
         before = arm_fingerprint(arm)
@@ -111,12 +196,15 @@ class TestFingerprint(FolderTest):
         folded.unlink()
         self.assertNotEqual(arm_fingerprint(arm), before)
 
-    def test_it_is_the_one_that_version_1_2_0_recorded(self) -> None:
+    def test_the_one_that_version_1_2_0_recorded_is_accepted(self) -> None:
         self.write("old/a/b.txt", "one\n")
         self.write("old/a-b.txt", b"\x00\xff")
         self.write("old/\u00e9 \u65e5.py", "")
         recorded = "cb803bc8f79c9779f847705eff2e77e5d92dd8fc485329067483975e7c9b61cb"
-        self.assertEqual(arm_fingerprint(self.root / "old"), recorded)
+        self.assertIn(recorded, accepted_fingerprints(self.root / "old"))
+        (self.root / "old" / "a-b.txt").chmod(0o755)
+        (self.root / "old" / "link").symlink_to("a", target_is_directory=True)
+        self.assertIn(recorded, accepted_fingerprints(self.root / "old"))
 
     def test_a_file_name_that_is_not_utf8_can_be_hashed(self) -> None:
         arm = self.arm()

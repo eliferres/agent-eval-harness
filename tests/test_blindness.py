@@ -21,18 +21,22 @@ class TestContamination(FolderTest):
         )
 
     def test_a_reformatted_copy_still_matches(self) -> None:
-        lines = [f"{line}  \t" for line in HIDDEN_TEST.splitlines()]
+        lines = [f"{line} \u00a0\t" for line in HIDDEN_TEST.splitlines()]
         for ending in ("\n", "\r\n", "\n\n  \n"):
             with self.subTest(ending=ending):
                 self.write("arm-a/borrowed.py", ending.join(lines))
                 self.assertEqual(len(contamination(self.arm(), self.hidden)), 1)
 
-    def test_a_copy_among_build_residue_or_behind_a_link_is_found(self) -> None:
+    def test_a_copy_among_build_residue_is_found(self) -> None:
         self.write("arm-a/__pycache__/borrowed.py", HIDDEN_TEST)
         self.write("arm-a/borrowed.pyc", HIDDEN_TEST)
-        (self.root / "arm-a" / "lib").symlink_to(self.hidden, target_is_directory=True)
         found = [leak.split(" ")[0] for leak in contamination(self.arm(), self.hidden)]
-        self.assertEqual(found, ["__pycache__/borrowed.py", "borrowed.pyc", "lib/test_value.py"])
+        self.assertEqual(found, ["__pycache__/borrowed.py", "borrowed.pyc"])
+
+    def test_an_arm_that_links_to_the_hidden_tests_is_not_called_clean(self) -> None:
+        (self.arm() / "lib").symlink_to(self.hidden, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "lib` to lead to a folder inside"):
+            contamination(self.root / "arm-a", self.hidden)
 
     def test_two_empty_files_are_not_a_copy(self) -> None:
         self.write("arm-a/__init__.py", "")
@@ -40,8 +44,8 @@ class TestContamination(FolderTest):
         self.assertEqual(contamination(self.arm(), self.hidden), [])
 
     def test_two_different_binary_files_are_not_a_copy(self) -> None:
-        self.write("arm-a/logo.bin", b"\xff\xfe\x81")
-        self.write("task/hidden-tests/sample.bin", b"\xfd\xfc\x82")
+        self.write("arm-a/logo.bin", b"\xffsame\xfe")
+        self.write("task/hidden-tests/sample.bin", b"\xfdsame\xfc")
         self.assertEqual(contamination(self.arm(), self.hidden), [])
 
     def test_a_file_the_visible_tests_hold_as_well_is_not_hidden(self) -> None:
