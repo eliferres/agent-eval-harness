@@ -134,6 +134,11 @@ class TestCheckAndGrade(CommandTest):
             self.run_cli("check", arm)
         self.assertEqual(sorted(self.ledger()["arms"]), ["arm-a", "arm-c"])
 
+    def test_an_arm_may_have_a_ledger_that_is_its_own_work(self) -> None:
+        for number, content in enumerate(('{"arms": 2}', "[1, 2]", "no JSON")):
+            self.write(f"arm-a/runs/{number}/ledger.json", content)
+        self.assertEqual(self.run_cli("check", self.arm_a).status, 0)
+
     def test_an_arm_that_rewrites_the_tests_gets_no_result(self) -> None:
         target = self.hidden / "test_value.py"
         self.arm(solution=f"open({str(target)!r}, 'w').close()\n{RIGHT}")
@@ -313,11 +318,13 @@ class TestBadInput(CommandTest):
         self.assertEqual(sorted(self.arm_a.iterdir()), before)
 
     def test_a_ledger_that_an_earlier_run_left_in_an_arm(self) -> None:
-        ledger = self.write("arm-a/runs/t/ledger.json", "{}")
-        for command, *other in (("check",), ("grade",), ("pack", self.arm_b), ("ship",)):
-            with self.subTest(command):
-                done = self.run_cli(command, self.arm_a, *other)
-                self.assert_error(done, f"runs folder in the arm `{self.arm_a}`, got `{ledger}` - ")
+        for place in ("runs/t", "src/runs/t", "src/results/t"):
+            ledger = self.write(f"arm-a/{place}/ledger.json", '{"task": "t", "arms": {}}')
+            message = f"runs folder in the arm `{self.arm_a}`, got `{ledger}` - "
+            for command, *other in (("check",), ("grade",), ("pack", self.arm_b), ("ship",)):
+                with self.subTest(command, place=place):
+                    self.assert_error(self.run_cli(command, self.arm_a, *other), message)
+            ledger.unlink()
         self.assertFalse(self.runs.exists())
 
     def test_a_link_out_of_an_arm(self) -> None:

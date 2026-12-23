@@ -10,7 +10,7 @@ from .blindness import check_blindness, contamination
 from .discovery import undiscovered
 from .evidence import refusals, stale_results
 from .files import META, arm_fingerprint, fingerprints, iter_files, replaced, stage
-from .ledger import ledger_path, load_ledger, open_ledger, record_result
+from .ledger import ledger_path, ledgers_in, load_ledger, open_ledger, record_result
 from .packet import blind_order, build_packet
 from .records import SUBMISSIONS, Arm, Ledger, Packet, Result, Scorecard
 from .runner import TEST_TIMEOUT, run_tests
@@ -60,6 +60,7 @@ __all__ = [
     "fixture_fingerprint",
     "iter_files",
     "ledger_path",
+    "ledgers_in",
     "load_ledger",
     "load_task",
     "open_ledger",

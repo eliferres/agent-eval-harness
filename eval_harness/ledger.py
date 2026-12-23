@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
-from .files import fingerprints, read_json
+from .files import fingerprints, iter_files, read_json
 from .records import Arm, Ledger, LegName, Result, check_shape
 from .tasks import HIDDEN, VISIBLE
 
@@ -36,6 +36,26 @@ def load_ledger(runs_dir: Path, task_name: str) -> Ledger:
     except ValueError as error:
         raise ValueError(f"Expected `{path}` to be a ledger, but {error}") from None
     return cast(Ledger, ledger)
+
+
+def _is_ledger(path: Path) -> bool:
+    """Whether a file holds a ledger, of this version or an earlier one."""
+    try:
+        content = read_json(path)
+    except ValueError:
+        return False
+    return isinstance(content, dict) and content.keys() >= {"task", "arms"}
+
+
+def ledgers_in(arm_dir: Path) -> Iterator[Path]:
+    """Yield each ledger among the files of an arm.
+
+    What a file holds decides it: --runs gives the folder above a ledger any name, and an arm may
+    have a ledger.json that is its own work.
+    """
+    for path in iter_files(arm_dir):
+        if path.name == ledger_path(arm_dir, "").name and _is_ledger(path):
+            yield path
 
 
 def _created(lock: Path) -> bool:

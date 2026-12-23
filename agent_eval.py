@@ -45,10 +45,10 @@ def load_arm(raw: str, runs_dir: Path) -> Path:
     if not arm_dir.is_dir():
         raise ValueError(f"Expected `{arm_dir}` to be an arm directory")
     folder, runs = arm_dir.resolve(), runs_dir.resolve()
-    inside = [runs] if folder in (runs, *runs.parents) else [*folder.glob("runs/*/ledger.json")]
+    inside = runs if folder in (runs, *runs.parents) else next(harness.ledgers_in(folder), None)
     if inside:
         raise ValueError(
-            f"Expected no runs folder in the arm `{arm_dir}`, got `{inside[0]}` - "
+            f"Expected no runs folder in the arm `{arm_dir}`, got `{inside}` - "
             "name one outside with --runs, and move or delete this one"
         )
     # The ledger files an arm under its folder's name, and "." and ".." are not names.

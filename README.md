@@ -80,9 +80,9 @@ a directory of output plus a `meta.json` naming its author. Blindness is
 mechanical, not promised: hidden tests live outside the path an arm is
 ever given, and `grade` refuses an arm whose files hash-match any hidden
 test. An arm has to stand on its own, so one with a link to a folder
-outside of it is refused, and so is one with a `runs/` folder inside of
-it. Run the commands from somewhere else, or name another place for that
-folder with `--runs`.
+outside of it is refused. An arm that holds a ledger is refused too,
+because a ledger names the arms. Run the commands from somewhere else, or
+name a place outside of the arms for the `runs/` folder with `--runs`.
 
 **A blind judge.** `pack` builds a judging packet: both arms without
 their names and their `meta.json`, shuffled into `submission-1` and

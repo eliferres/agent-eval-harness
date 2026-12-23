@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `eval_harness` is now a package with one module per job. The functions the command line uses are still imported from `eval_harness`, and `eval_harness.run_tests` can still be replaced with a runner of your own. Internal helpers such as `save_ledger` have moved or are gone.
 - The name in `task.json` must be a plain folder name, and a judge floor, there or with `--floor`, a whole number from 0 to 10. A floor of 8.5 used to be cut to 8.
 - An arm with a link to a folder outside of it is refused. Such a link used to be left out of the run, the packet and the contamination check.
-- An arm with a runs folder inside of it is refused. `pack` used to copy the ledger in that folder, which names the arms, into the packet.
+- An arm that holds a ledger, or that a command would write one into, is refused. `pack` used to copy that ledger, which names the arms, into the packet.
 - A skipped test does not count, and neither does one that failed as expected. A test folder with no other tests used to be a pass.
 - The hash of an arm or a test folder also covers which files can be executed and the links to folders. A result from version 1.2.0 still holds.
 - Tests in the `__init__.py` of a folder in `hidden-tests/` do not run, as the README says, and `grade` now warns about them.
