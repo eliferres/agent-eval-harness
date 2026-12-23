@@ -48,11 +48,11 @@ def save_ledger(runs_dir: Path, task_name: str, ledger: Ledger) -> None:
 
 
 def _is_ledger(path: Path) -> bool:
-    """Whether a file holds a ledger, of this version or an earlier one."""
+    """Whether a file holds a ledger, of this version or an earlier one, or the start of one."""
     try:
         content = read_json(path)
-    except ValueError:
-        return False
+    except ValueError:  # version 1.2.0 left the start of one when it was stopped while writing
+        return b'"arms"' in path.read_bytes()
     return isinstance(content, dict) and content.keys() >= {"task", "arms"}
 
 

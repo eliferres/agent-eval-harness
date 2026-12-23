@@ -336,6 +336,11 @@ class TestBadInput(CommandTest):
             ledger.unlink()
         self.assertFalse(self.runs.exists())
 
+    def test_a_ledger_in_an_arm_that_was_cut_short_still_names_the_arms(self) -> None:
+        self.write("arm-a/runs/t/ledger.json", '{\n  "arms": {\n    "arm-a"')
+        done = self.run_cli("pack", self.arm_a, self.arm_b)
+        self.assert_error(done, f"Expected no runs folder in the arm `{self.arm_a}`, got `")
+
     def test_a_link_out_of_an_arm(self) -> None:
         (self.arm_a / "both").symlink_to("..", target_is_directory=True)
         for command, *other in (("check",), ("grade",), ("pack", self.arm_b)):
