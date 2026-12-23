@@ -290,7 +290,9 @@ forever the moment its directory is deleted.
   complete.
 - The contamination check catches a copied file. An implementer that
   retypes or paraphrases a hidden test defeats it, as does one that never
-  had file access in the first place.
+  had file access in the first place. It takes any two files with the same
+  text for a copy, so an arm with a file that holds only `{}` is refused
+  when a hidden data file holds the same.
 - Task fixtures here are Python and run under `unittest`. Other stacks
   need the runner in `eval_harness.run_tests` swapped for their own command.
 - One test run gets 300 seconds. An arm that hangs is killed at the limit
@@ -304,6 +306,9 @@ forever the moment its directory is deleted.
   the arm's own, so keep it somewhere else. `grade` warns when that
   happens. A folder of helper modules there needs an `__init__.py`, or an
   arm's module of its name is used in its place.
+- An arm's module with the name of a standard one that `unittest` itself
+  loads, such as `heapq.py` or `difflib.py`, is never used. The tests get
+  Python's own, so do not ask for such a name in a spec.
 - A scorecard does not say which packet it was written about. `record`
   takes an old card for a new packet of the same task, so have the judge
   read every new packet.

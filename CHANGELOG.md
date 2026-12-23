@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `grade` warns when a file in `hidden-tests/`, such as a reference `solution.py`, is graded in place of the arm's own.
 
 ### Changed
-- `eval_harness` is now a package with one module per job. The functions the command line uses are still imported from `eval_harness`, and `eval_harness.run_tests` can still be replaced with a runner of your own. Internal helpers such as `save_ledger` have moved or are gone.
+- `eval_harness` is now a package with one module per job. The functions the command line uses are still imported from `eval_harness`, and `eval_harness.run_tests` can still be replaced with a runner of your own. Internal helpers such as `arm_entry` have moved or are gone.
 - The name in `task.json` must be a plain folder name, and a judge floor, there or with `--floor`, a whole number from 0 to 10. A floor of 8.5 used to be cut to 8.
 - An arm or a test folder with a link to a folder outside of it is refused. Such a link used to be left out of the run, the packet and the contamination check.
 - An arm that holds a ledger, or that a command would write one into, is refused. `pack` used to copy that ledger, which names the arms, into the packet.
