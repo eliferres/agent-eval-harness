@@ -150,6 +150,17 @@ class TestCheckAndGrade(CommandTest):
         self.assertEqual(done.out, "ran arm-a elsewhere\ncheck: arm-a visible tests PASS (7 ran)\n")
         self.assertIn("fingerprint", self.ledger()["arms"]["arm-a"]["visible"])
 
+    def test_a_result_of_another_runner_rests_on_the_files_from_before_the_run(self) -> None:
+        def rewriting_runner(arm_dir: Path, _tests_dir: Path) -> Result:
+            (arm_dir / "solution.py").write_text(WRONG)
+            return {"ok": True, "ran": 1, "output": ""}
+
+        self.addCleanup(setattr, harness, "run_tests", harness.run_tests)
+        harness.run_tests = rewriting_runner  # type: ignore[assignment]  # it takes no time limit
+        before = harness.arm_fingerprint(self.arm_a)
+        self.run_cli("check", self.arm_a)
+        self.assertEqual(self.ledger()["arms"]["arm-a"]["visible"]["fingerprint"], before)
+
 
 class TestPackAndRecord(CommandTest):
     def test_the_packet_is_built_and_its_key_filed(self) -> None:
@@ -166,6 +177,14 @@ class TestPackAndRecord(CommandTest):
         )
         self.assertEqual(sorted(self.ledger()["packet"]["order"].values()), ["arm-a", "arm-b"])
         self.assertEqual(self.ledger()["arms"], {})
+
+    def test_the_packet_stays_the_one_whose_key_is_filed(self) -> None:
+        self.run_cli("pack", self.arm_a, self.arm_b)
+        self.rewrite_ledger([])
+        new = [self.arm(name, f"X = 1\n{RIGHT}") for name in ("arm-c", "arm-d")]
+        self.assert_error(self.run_cli("pack", *new), "to be a ledger")
+        for solution in (self.runs / "t" / "packet").rglob("solution.py"):
+            self.assertNotIn("X = 1", solution.read_text())
 
     def test_a_card_is_filed_and_unblinded(self) -> None:
         self.run_cli("pack", self.arm_a, self.arm_b)
@@ -280,6 +299,40 @@ class TestBadInput(CommandTest):
                 done = self.run_cli(command, *arms, typo)
                 self.assert_error(done, f"{command}: Expected `{typo}` to be an arm directory")
         self.assertFalse(self.runs.exists())
+
+    def test_a_runs_folder_inside_an_arm(self) -> None:
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.arm_a)
+        before = sorted(self.arm_a.iterdir())
+        for options, where in (((), self.arm_a / "runs"), (("--runs", "."), self.arm_a)):
+            for command, *other in (("check",), ("grade",), ("pack", "../arm-b"), ("ship",)):
+                with self.subTest(command, where=where.name):
+                    done = eval_cli(*options, command, self.task_dir, ".", *other)
+                    message = f"Expected no runs folder in the arm `.`, got `{where}` - "
+                    self.assert_error(done, message)
+        self.assertEqual(sorted(self.arm_a.iterdir()), before)
+
+    def test_a_ledger_that_an_earlier_run_left_in_an_arm(self) -> None:
+        ledger = self.write("arm-a/runs/t/ledger.json", "{}")
+        for command, *other in (("check",), ("grade",), ("pack", self.arm_b), ("ship",)):
+            with self.subTest(command):
+                done = self.run_cli(command, self.arm_a, *other)
+                self.assert_error(done, f"runs folder in the arm `{self.arm_a}`, got `{ledger}` - ")
+        self.assertFalse(self.runs.exists())
+
+    def test_a_link_out_of_an_arm(self) -> None:
+        (self.arm_a / "both").symlink_to("..", target_is_directory=True)
+        for command, *other in (("check",), ("grade",), ("pack", self.arm_b)):
+            with self.subTest(command):
+                done = self.run_cli(command, self.arm_a, *other)
+                self.assert_error(done, "both` to lead to a folder inside `")
+        self.assertFalse((self.runs / "t" / "packet").exists())
+
+    def test_a_floor_that_no_judge_can_score(self) -> None:
+        for command in (("ship", self.task_dir, self.arm_a), ("init", self.root / "new")):
+            with self.subTest(command[0]):
+                done = eval_cli(*command, "--floor", "80")
+                self.assert_error(done, "to be a whole number from 0 to 10, got `80`")
 
     def test_a_task_that_is_not_there(self) -> None:
         done = eval_cli("check", self.root / "no-task", self.arm_a)

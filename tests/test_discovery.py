@@ -34,6 +34,7 @@ class TestDiscovery(FolderTest):
 
     def test_the_rest_that_look_like_tests_are_listed(self) -> None:
         self.write("tests/checks.py", "from unittest import TestCase\n")
+        self.write("tests/more_tests.py", "import pytest\n")
         self.write("tests/package/__init__.py", VISIBLE_TEST)
         self.assertEqual(
             undiscovered(self.tests),
@@ -41,6 +42,7 @@ class TestDiscovery(FolderTest):
                 "checks.py",
                 "edges_test.py",
                 "folder/test_d.py",
+                "more_tests.py",
                 "package/__init__.py",
                 "package/deep/test_c.py",
                 "tests-dashed.py",

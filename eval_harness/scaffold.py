@@ -6,7 +6,7 @@ import json
 import secrets
 from pathlib import Path
 
-from .tasks import BRIEF, HIDDEN, SPEC, TASK_MANIFEST, VISIBLE, check_name
+from .tasks import BRIEF, HIDDEN, SPEC, TASK_MANIFEST, VISIBLE, check_floor, check_name
 
 TEMPLATES = {
     SPEC: """# Task: {name}
@@ -64,7 +64,8 @@ def scaffold(task_dir: Path, name: str, judge_floor: int) -> None:
     if task_dir.exists():
         raise ValueError(f"{task_dir} already exists")
     check_name(name)
-    manifest = {"name": name, "seed": secrets.token_hex(8), "judge_floor": judge_floor}
+    floor = check_floor(judge_floor)
+    manifest = {"name": name, "seed": secrets.token_hex(8), "judge_floor": floor}
     contents = {file: template.format(name=name) for file, template in TEMPLATES.items()}
     contents[TASK_MANIFEST] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     for file, text in contents.items():

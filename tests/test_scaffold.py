@@ -45,10 +45,11 @@ class TestScaffold(FolderTest):
             scaffold(self.task_dir, "t", 8)
         self.assertEqual(load_task(self.task_dir)["seed"], "seed-1")
 
-    def test_a_name_that_cannot_be_a_folder_writes_nothing(self) -> None:
-        with self.assertRaisesRegex(ValueError, "plain folder name"):
-            scaffold(self.root / "new", "../x", 8)
-        self.assertFalse((self.root / "new").exists())
+    def test_a_name_or_a_floor_that_load_task_would_refuse_writes_nothing(self) -> None:
+        for name, floor, message in (("../x", 8, "plain folder name"), ("x", 80, "from 0 to 10")):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                scaffold(self.root / "new", name, floor)
+            self.assertFalse((self.root / "new").exists())
 
 
 if __name__ == "__main__":

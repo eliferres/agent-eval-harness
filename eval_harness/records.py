@@ -57,7 +57,7 @@ class _PacketKey(TypedDict):
 class Packet(_PacketKey, total=False):
     """The key to a judging packet: which arm sits in which slot, and what the judge was given."""
 
-    seed: object  # as the manifest gave it
+    seed: object  # text; a ledger of version 1.2.0 can hold any JSON value here
     packet: str
     paths: dict[str, str]  # where each arm was packed from
     fingerprints: dict[str, str]

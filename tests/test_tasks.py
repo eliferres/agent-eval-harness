@@ -17,9 +17,10 @@ class TestLoadTask(FolderTest):
         )
 
     def test_a_number_as_the_seed_and_text_as_the_floor_are_read(self) -> None:
-        self.manifest(name="t", seed=7, judge_floor="6")
-        task = load_task(self.task_dir)
-        self.assertEqual((task["seed"], task["judge_floor"]), ("7", 6))
+        for floor, read in (("6", "6"), (6.0, "6"), (0, "0"), (10, "10")):
+            self.manifest(name="t", seed=7, judge_floor=floor)
+            task = load_task(self.task_dir)
+            self.assertEqual((task["seed"], repr(task["judge_floor"])), ("7", read))
 
     def test_every_missing_part_is_named(self) -> None:
         for path in sorted(self.task_dir.rglob("*"), reverse=True):
@@ -52,7 +53,8 @@ class TestLoadTask(FolderTest):
         for name in ("../x", "/tmp/x", "a/b", "a/", ".", "..", "", " a", "a\nb", "\0", None, 5):
             with self.subTest(name=name):
                 self.manifest(name=name, seed="s", judge_floor=8)
-                with self.assertRaisesRegex(ValueError, "`name` to be a plain folder name"):
+                message = "`name` to be a plain folder name, got `.*` in `.*task.json`$"
+                with self.assertRaisesRegex(ValueError, message):
                     load_task(self.task_dir)
 
     def test_an_ordinary_name_is_taken_as_it_is(self) -> None:
@@ -61,11 +63,12 @@ class TestLoadTask(FolderTest):
                 self.manifest(name=name, seed="s", judge_floor=8)
                 self.assertEqual(load_task(self.task_dir)["name"], name)
 
-    def test_a_floor_that_is_not_a_whole_number_is_refused(self) -> None:
-        for floor in (None, True, 8.5, 8.0, [8], "abc", "", float("inf")):
+    def test_a_floor_that_is_no_score_is_refused(self) -> None:
+        for floor in (None, True, 8.5, -5, 11, 80, [8], "abc", "", float("inf"), float("nan")):
             with self.subTest(floor=floor):
                 self.manifest(name="t", seed="s", judge_floor=floor)
-                with self.assertRaisesRegex(ValueError, "`judge_floor` to be a whole number"):
+                message = "`judge_floor` to be a whole number from 0 to 10, .* in `.*task.json`$"
+                with self.assertRaisesRegex(ValueError, message):
                     load_task(self.task_dir)
 
 

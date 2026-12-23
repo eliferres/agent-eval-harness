@@ -80,6 +80,10 @@ class TestShipLegs(unittest.TestCase):
                 red = self.only_red(record, floor + 1)
                 self.assertEqual(red, ("blind judge", f"{detail} {floor + 1})"))
 
+    def test_the_arm_the_judge_picked_needs_no_floor(self) -> None:
+        judge = ship_legs(ledger(), "arm-a", 10)[2]
+        self.assertEqual(judge[1:], (True, "picked as submission-2, score 9/10 (floor 10)"))
+
     def test_an_arm_the_judge_never_saw_is_red_whatever_the_floor(self) -> None:
         record = ledger()
         record["packet"] = {"order": {"submission-1": "arm-b", "submission-2": "arm-c"}}

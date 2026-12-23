@@ -9,7 +9,7 @@ from __future__ import annotations
 from .blindness import check_blindness, contamination
 from .discovery import undiscovered
 from .evidence import refusals, stale_results
-from .files import META, arm_fingerprint, iter_files, replaced, stage
+from .files import META, arm_fingerprint, fingerprints, iter_files, replaced, stage
 from .ledger import ledger_path, load_ledger, open_ledger, record_result
 from .packet import blind_order, build_packet
 from .records import SUBMISSIONS, Arm, Ledger, Packet, Result, Scorecard
@@ -24,6 +24,7 @@ from .tasks import (
     VISIBLE,
     Task,
     check_fixture,
+    check_floor,
     fixture_fingerprint,
     load_task,
 )
@@ -53,7 +54,9 @@ __all__ = [
     "build_packet",
     "check_blindness",
     "check_fixture",
+    "check_floor",
     "contamination",
+    "fingerprints",
     "fixture_fingerprint",
     "iter_files",
     "ledger_path",

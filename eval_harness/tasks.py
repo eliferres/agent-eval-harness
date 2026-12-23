@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import TypedDict
 
@@ -40,12 +41,29 @@ def check_name(name: object) -> str:
     return name
 
 
-def _whole_number(floor: object) -> int:
-    """Return the judge floor, written as a number or as text; 8.5 is refused, not rounded down."""
-    try:
-        return int(str(floor))
-    except ValueError:
-        raise ValueError(f"Expected `judge_floor` to be a whole number, got `{floor}`") from None
+def check_floor(floor: object) -> int:
+    """Return a judge floor, given as a number or as text; ValueError when no judge could score it.
+
+    So 8.5 is not rounded down, and a percentage such as 80 is not taken for a score.
+    """
+    with contextlib.suppress(ValueError):  # what float() raises for a text that is no number
+        score = float(str(floor))
+        if score in range(11):
+            return int(score)
+    raise ValueError(f"Expected `judge_floor` to be a whole number from 0 to 10, got `{floor}`")
+
+
+def _read_manifest(path: Path) -> dict[str, object]:
+    """Read task.json; ValueError when it does not declare everything a task needs."""
+    if not path.is_file():
+        raise ValueError(f"Expected `{path}` to exist (holds the shuffle seed)")
+    manifest = read_json(path)
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Expected `{path}` to hold an object")
+    for key in ("name", "seed", "judge_floor"):
+        if key not in manifest:
+            raise ValueError(f"Expected `{path}` to declare `{key}`")
+    return manifest
 
 
 def load_task(task_dir: Path) -> Task:
@@ -57,20 +75,12 @@ def load_task(task_dir: Path) -> Task:
             f"Expected `{task_dir}` to be a task fixture, missing: {', '.join(missing)}"
         )
     path = task_dir / TASK_MANIFEST
-    if not path.is_file():
-        raise ValueError(f"Expected `{path}` to exist (holds the shuffle seed)")
-    manifest = read_json(path)
-    if not isinstance(manifest, dict):
-        raise ValueError(f"Expected `{path}` to hold an object")
-    for key in ("name", "seed", "judge_floor"):
-        if key not in manifest:
-            raise ValueError(f"Expected `{path}` to declare `{key}`")
-    return {
-        "name": check_name(manifest["name"]),
-        "seed": str(manifest["seed"]),
-        "judge_floor": _whole_number(manifest["judge_floor"]),
-        "dir": task_dir,
-    }
+    manifest = _read_manifest(path)
+    try:
+        name, floor = check_name(manifest["name"]), check_floor(manifest["judge_floor"])
+    except ValueError as error:
+        raise ValueError(f"{error} in `{path}`") from None
+    return {"name": name, "seed": str(manifest["seed"]), "judge_floor": floor, "dir": task_dir}
 
 
 def fixture_fingerprint(task_dir: Path) -> tuple[str, str]:

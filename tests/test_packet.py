@@ -91,14 +91,20 @@ class TestBuildPacket(FolderTest):
                 self.pack(*arms)
 
     @unittest.skipIf(os.geteuid() == 0, "root reads everything")
-    def test_an_arm_that_cannot_be_read_leaves_the_last_packet_whole(self) -> None:
+    def test_a_packet_that_cannot_be_finished_leaves_the_last_one_whole(self) -> None:
         self.pack(self.arm("arm-a"), self.arm("arm-b"))
         before = self.files()
-        locked = self.write("arm-b/zzz.txt", "")
-        locked.chmod(0)
-        with self.assertRaises(PermissionError):
-            self.pack(self.arm("arm-a"), self.arm("arm-b"))
-        self.assertEqual(self.files(), before)
+        self.write("arm-c/new.py", "")
+        for locked in (self.write("arm-b/zzz.txt", ""), self.task_dir / "judge-brief.md"):
+            with self.subTest(locked.name):
+                locked.chmod(0)
+                with self.assertRaises(PermissionError):
+                    self.pack(self.arm("arm-b"), self.arm("arm-c"))
+                self.assertEqual(self.files(), before)
+                locked.chmod(0o644)
+        self.pack(self.arm("arm-b"), self.arm("arm-c"))
+        self.assertEqual(len(self.files()), 7)
+        self.assertFalse((self.runs / "t" / "packet.new").exists())
 
 
 if __name__ == "__main__":

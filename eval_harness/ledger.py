@@ -13,7 +13,7 @@ from .files import fingerprints, read_json
 from .records import Arm, Ledger, LegName, Result, check_shape
 from .tasks import HIDDEN, VISIBLE
 
-LOCK_WAIT = 10.0  # seconds; a command holds a ledger for a few milliseconds
+LOCK_WAIT = 10.0  # seconds; only pack holds a ledger for longer than a few milliseconds
 
 # The test folder each leg reads. The blindness check compares the arm with the hidden tests, so it
 # rests on them as much as the hidden run does.
@@ -84,7 +84,7 @@ def record_result(
 ) -> Arm:
     """File what one leg found under the arm it read, and return the arm's entry.
 
-    A result names the files it rests on. For a runner that does not say, they are read now.
+    A result names the files it rests on. For a caller that does not say, they are read now.
     """
     if "fingerprint" not in result:
         result = {**fingerprints(arm_dir, task_dir / LEG_TESTS[leg]), **result}
