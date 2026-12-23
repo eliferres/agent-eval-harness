@@ -17,6 +17,7 @@ from eval_harness import (
     open_ledger,
     record_result,
     run_tests,
+    save_ledger,
 )
 
 EMPTY: Ledger = {"task": "t", "arms": {}, "packet": None, "scorecard": None}
@@ -93,6 +94,12 @@ class TestLoadLedger(FolderTest):
                     load_ledger(self.runs, "t")
                 expected = f"Expected `{self.path}` to be a ledger, but {problem}"
                 self.assertEqual(str(refused.exception), expected)
+
+
+class TestSaveLedger(FolderTest):
+    def test_it_makes_the_folder_of_a_task_that_was_never_run(self) -> None:
+        save_ledger(self.runs, "t", EMPTY)
+        self.assertEqual(load_ledger(self.runs, "t"), EMPTY)
 
 
 class TestOpenLedger(FolderTest):

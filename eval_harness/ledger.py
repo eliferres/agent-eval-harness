@@ -41,6 +41,7 @@ def load_ledger(runs_dir: Path, task_name: str) -> Ledger:
 def save_ledger(runs_dir: Path, task_name: str, ledger: Ledger) -> None:
     """Write the ledger beside the last one and rename it over that: no reader sees half of it."""
     path = ledger_path(runs_dir, task_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     draft = path.with_name(f"{path.name}.new")
     draft.write_text(json.dumps(ledger, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     draft.replace(path)
