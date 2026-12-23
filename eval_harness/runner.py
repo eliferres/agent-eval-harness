@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import IO
 
 from .discovery import discovered
-from .files import META, fingerprints, stage
+from .files import META, fingerprints, make_way, stage
 from .records import Result, now
 
 TEST_TIMEOUT = 300  # seconds for one run; without a limit, an arm that hangs holds a CI job open
@@ -20,20 +20,24 @@ TEST_TIMEOUT = 300  # seconds for one run; without a limit, an arm that hangs ho
 LOG_LINES = 25  # kept from the end of a run's output: the last failure and the summary
 LOG_BYTES = 1024 * 1024  # read back from each stream, however much an arm printed
 
-# These name the folder the harness was started in, from where an arm could find the hidden tests.
-CWD_VARIABLES = ("PWD", "OLDPWD")
+# Not handed on. The first two name the folder the harness was started in, from where an arm could
+# find the hidden tests. The third one takes every bare assert out of the tests.
+WITHHELD = ("PWD", "OLDPWD", "PYTHONOPTIMIZE")
 
 # The same log from every Python: no caret rows in a traceback, no colour codes.
 PLAIN_LOG = {"PYTHONNODEBUGRANGES": "1", "PYTHON_COLORS": "0"}
 
 
-def _command(staged: Path, count_file: Path, tests: list[str]) -> list[str]:
+def _command(staged: Path, report: Path, tests: list[str]) -> list[str]:
     child = Path(__file__).with_name("child.py").read_text(encoding="utf-8")
-    return [sys.executable, "-c", child, str(staged), str(count_file), *tests]
+    return [sys.executable, "-c", child, str(staged), str(report), *tests]
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
-    """End the child and everything it started, so that nothing of one run meets the next."""
+    """End the child and what it started, so that a run does not wait for it or meet the next.
+
+    A process that the arm moved to a session of its own is out of reach and goes on.
+    """
     process.kill()
     # Windows has no process groups. Elsewhere, the errors mean that all of the group has ended.
     with contextlib.suppress(AttributeError, ProcessLookupError, PermissionError):
@@ -62,7 +66,7 @@ def _run(command: list[str], cwd: str, timeout: float) -> tuple[int | None, str]
     It writes to files, not pipes: a pipe stays open for as long as anything the arm started still
     holds it, and the harness would wait for that instead of for the tests.
     """
-    environment = {name: os.environ[name] for name in os.environ if name not in CWD_VARIABLES}
+    environment = {name: os.environ[name] for name in os.environ if name not in WITHHELD}
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         with subprocess.Popen(
             command,
@@ -78,32 +82,36 @@ def _run(command: list[str], cwd: str, timeout: float) -> tuple[int | None, str]
     return status, "\n".join(lines[-LOG_LINES:])
 
 
-def _count(count_file: Path) -> int:
-    """Read how many tests ran. The child writes it last, so a run that was cut short has none.
+def _read(report: Path) -> tuple[int, bool]:
+    """Read how many tests ran and whether they passed; a run that was cut short left no report.
 
-    It is not read from the log, where an arm that prints "Ran 5 tests" would be believed.
+    The log would not do: an arm can print "Ran 5 tests". Nor would the exit status: an arm can end
+    the process as a success after its tests have failed.
     """
-    text = count_file.read_text(encoding="utf-8") if count_file.exists() else ""
-    return int(text) if text.isdecimal() else 0
+    text = report.read_text(encoding="utf-8") if report.exists() else ""
+    ran, _, outcome = text.partition(" ")
+    return (int(ran), outcome == "passed") if ran.isdecimal() else (0, False)
 
 
 def run_tests(arm_dir: Path, tests_dir: Path, timeout: float = TEST_TIMEOUT) -> Result:
     """Run a folder of tests against an arm and return what happened.
 
-    Both are copied into a throwaway folder, the tests last so that they win a clash of names. The
-    arm never gains a copy of the tests, and nothing is copied back.
+    Both are copied into a throwaway folder, where the tests win a clash of names. The arm never
+    gains a copy of the tests, and nothing is copied back.
     """
     rests_on = fingerprints(arm_dir, tests_dir)
     with tempfile.TemporaryDirectory() as staged, tempfile.TemporaryDirectory() as scratch:
         stage(arm_dir, Path(staged), skip_meta=False)
         # The arm's own metadata goes; a data file of that name in a subfolder is part of its work.
         Path(staged, META).unlink(missing_ok=True)
+        make_way(Path(staged), tests_dir)
         stage(tests_dir, Path(staged), skip_meta=False)
-        count_file = Path(scratch, "ran")
-        command = _command(Path(staged), count_file, discovered(tests_dir))
+        report = Path(scratch, "report")
+        command = _command(Path(staged), report, discovered(tests_dir))
         status, log = _run(command, scratch, timeout)
-        ran = _count(count_file)
+        ran, passed = _read(report)
     if status is None:
         log = f"the test run was killed after {timeout} seconds without finishing"
         return {"ok": False, "ran": 0, "timed_out": True, "output": log, "at": now(), **rests_on}
-    return {"ok": status == 0 and ran > 0, "ran": ran, "output": log, "at": now(), **rests_on}
+    ok = status == 0 and passed and ran > 0
+    return {"ok": ok, "ran": ran, "output": log, "at": now(), **rests_on}

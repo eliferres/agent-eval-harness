@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from importlib.machinery import EXTENSION_SUFFIXES
 
 from helpers import HIDDEN_TEST, RIGHT, WRONG, FolderTest, ends_soon, suite
 
@@ -43,6 +44,13 @@ class TestOutcome(RunnerTest):
         result = self.run_arm("import os\nprint('Ran 1 test', flush=True)\nos._exit(0)\n")
         self.assertEqual((result["ok"], result["ran"]), (False, 0))
 
+    def test_a_pass_needs_the_tests_and_the_exit_status(self) -> None:
+        for status, solution in ((0, WRONG), (3, RIGHT)):
+            with self.subTest(status=status):
+                leave = f"import atexit, os\natexit.register(os._exit, {status})\n"
+                result = self.run_arm(leave + solution)
+                self.assertEqual((result["ok"], result["ran"]), (False, 1))
+
     def test_an_arm_with_a_unittest_of_its_own_does_not_grade_itself(self) -> None:
         self.write("arm-a/unittest.py", "class TestCase: ...\n\n\ndef main(): ...\n")
         self.assertFalse(self.run_arm(WRONG)["ok"])
@@ -70,7 +78,7 @@ class TestOutcome(RunnerTest):
 class TestProcess(RunnerTest):
     """What an arm's code can see, and what it can leave behind."""
 
-    def test_nothing_the_arm_started_outlives_the_run(self) -> None:
+    def test_what_the_arm_started_ends_with_the_run(self) -> None:
         for name, last_line in (("ends", "\n"), ("hangs", "import time\ntime.sleep(60)\n")):
             with self.subTest(name):
                 pid = self.root / name
@@ -96,6 +104,11 @@ class TestProcess(RunnerTest):
         )
         result = self.run_arm(test=look)
         self.assertTrue(result["ok"], result["output"])
+
+    def test_a_bare_assert_counts_whatever_the_environment_says(self) -> None:
+        self.addCleanup(os.environ.pop, "PYTHONOPTIMIZE", None)
+        os.environ["PYTHONOPTIMIZE"] = "1"
+        self.assertFalse(self.run_arm(WRONG, suite("assert answer() == 42"))["ok"])
 
     def test_it_has_nothing_on_standard_input(self) -> None:
         result = self.run_arm(test=suite("self.assertEqual(sys.stdin.read(), '')"))
@@ -129,6 +142,34 @@ class TestStaging(RunnerTest):
     def test_a_file_of_the_tests_replaces_the_arms_file_of_that_name(self) -> None:
         self.write("arm-a/test_value.py", "raise SystemExit('the wrong file')\n").chmod(0o444)
         self.assertTrue(self.run_arm()["ok"])
+
+    def test_a_module_of_the_tests_replaces_the_arms_module_of_that_name(self) -> None:
+        self.write("task/hidden-tests/utils.py", "WANTED = 42\n")
+        self.write("arm-a/utils/__init__.py", "WANTED = 41\n")
+        self.write("arm-a/utils/words.txt", "")
+        self.write(f"arm-a/utils{EXTENSION_SUFFIXES[-1]}", "no real one")
+        look = suite(
+            "from utils import WANTED",
+            "self.assertEqual(answer(), WANTED)",
+            "self.assertTrue(os.path.exists(os.path.join(sys.path[0], 'utils', 'words.txt')))",
+        )
+        for solution in (RIGHT, WRONG):
+            result = self.run_arm(solution, look)
+            self.assertEqual(result["ok"], solution == RIGHT, result["output"])
+
+    def test_a_folder_of_the_tests_takes_the_place_of_a_link(self) -> None:
+        self.write("arm-a/lib/__init__.py", RIGHT)
+        (self.root / "arm-a" / "helpers").symlink_to("lib", target_is_directory=True)
+        self.write("task/hidden-tests/helpers/__init__.py", "WANTED = 42\n")
+        look = suite("from helpers import WANTED", "self.assertEqual(answer(), WANTED)")
+        result = self.run_arm("from lib import answer\n", look)
+        self.assertTrue(result["ok"], result["output"])
+
+    def test_the_arm_can_import_through_a_link_of_its_own(self) -> None:
+        self.write("arm-a/src/inner.py", RIGHT)
+        (self.root / "arm-a" / "lib").symlink_to("src", target_is_directory=True)
+        result = self.run_arm("from lib.inner import answer\n")
+        self.assertTrue(result["ok"], result["output"])
 
     def test_the_tests_can_start_a_script_of_the_arm(self) -> None:
         self.write("arm-a/run.sh", "#!/bin/sh\nexit 0\n").chmod(0o755)
