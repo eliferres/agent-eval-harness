@@ -267,6 +267,13 @@ class TestFingerprint(FolderTest):
         (self.root / "old" / "link").symlink_to("a", target_is_directory=True)
         self.assertIn(recorded, accepted_fingerprints(self.root / "old"))
 
+    def test_no_folder_has_the_one_that_another_had_in_version_1_2_0(self) -> None:
+        """Without the marker, the kind of each file on the left reads as a name on the right."""
+        today = fill(self.root / "today", {"app": "code", "limits": "zz"})
+        content = {"app": "code", "file": "limits", "zz": "file"}
+        crafted = fill(self.root / "crafted", content)
+        self.assertNotIn(arm_fingerprint(today), accepted_fingerprints(crafted))
+
     def test_a_file_name_that_is_not_utf8_can_be_hashed(self) -> None:
         arm = self.arm()
         before = arm_fingerprint(arm)

@@ -178,9 +178,11 @@ def accepted_fingerprints(folder: Path) -> tuple[str, str]:
 
     It is a hash of the path and the bytes of every file, of whether the file can be started, and
     of every link to a folder. It leaves out times, so a file that was only touched is no change.
-    Version 1.2.0 hashed paths and bytes alone, and a ledger from then still has to hold.
+    Version 1.2.0 hashed paths and bytes alone, and a ledger from then still has to hold. The marker
+    at the start keeps the two apart: no folder has the hash of one kind that another has of the
+    other.
     """
-    today, before = hashlib.sha256(), hashlib.sha256()
+    today, before = hashlib.sha256(b"with modes and links:"), hashlib.sha256()
     work = {path.relative_to(folder).as_posix(): (path, way) for path, way in _work(folder)}
     for name in sorted(work):
         path, way = work[name]
