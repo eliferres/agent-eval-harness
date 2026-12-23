@@ -60,7 +60,7 @@ def _end_of(stream: IO[bytes]) -> str:
     return stream.read().decode("utf-8", errors="replace").strip()
 
 
-def _run(command: list[str], cwd: str, timeout: float) -> tuple[int | None, str]:
+def _run(command: list[str], cwd: Path, timeout: float) -> tuple[int | None, str]:
     """Run a command and return its exit status, None when it was killed, and the end of its log.
 
     It writes to files, not pipes: a pipe stays open for as long as anything the arm started still
@@ -97,16 +97,18 @@ def run_tests(arm_dir: Path, tests_dir: Path, timeout: float = TEST_TIMEOUT) -> 
     """Run a folder of tests against an arm and return what happened.
 
     Both are copied into a throwaway folder, where the tests win a clash of names. The arm never
-    gains a copy of the tests, and nothing is copied back.
+    gains a copy of the tests, and nothing is copied back. The run starts in an empty folder, which
+    is the arm's to fill: the report is written somewhere else.
     """
     rests_on = fingerprints(arm_dir, tests_dir)
-    with tempfile.TemporaryDirectory() as staged, tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory() as staged, tempfile.TemporaryDirectory() as beside:
         stage(arm_dir, Path(staged), skip_meta=False)
         # The arm's own metadata goes; a data file of that name in a subfolder is part of its work.
         Path(staged, META).unlink(missing_ok=True)
         make_way(Path(staged), tests_dir)
         stage(tests_dir, Path(staged), skip_meta=False)
-        report = Path(scratch, "report")
+        scratch, report = Path(beside, "scratch"), Path(beside, "report")
+        scratch.mkdir()
         command = _command(Path(staged), report, discovered(tests_dir))
         status, log = _run(command, scratch, timeout)
         ran, passed = _read(report)

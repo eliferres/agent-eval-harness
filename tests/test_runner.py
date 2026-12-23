@@ -115,6 +115,12 @@ class TestProcess(RunnerTest):
         result = self.run_arm(test=suite("self.assertEqual(sys.stdin.read(), '')"))
         self.assertTrue(result["ok"], result["output"])
 
+    def test_the_folder_it_runs_in_is_its_own(self) -> None:
+        use = "import atexit, os, shutil\n\nos.mkdir('report')\n"
+        use += "atexit.register(lambda: [shutil.rmtree(name) for name in os.listdir('.')])\n"
+        result = self.run_arm(use + RIGHT)
+        self.assertEqual((result["ok"], result["ran"]), (True, 1), result["output"])
+
     def test_nothing_it_writes_reaches_the_arm_or_the_tests(self) -> None:
         write = "from pathlib import Path\n\nPath(__file__).with_name('new.txt').write_text('')\n"
         self.assertTrue(self.run_arm(write + RIGHT)["ok"])
