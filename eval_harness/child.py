@@ -2,15 +2,20 @@
 
 The harness starts this file by its text, with `python -c`, so nothing in the process names the
 checkout the tests live in. unittest is imported here, before the staged folder can be imported
-from, so an arm that ships its own unittest.py does not answer for its own run.
+from, so an arm that ships its own unittest.py does not answer for its own run. Nothing else is: a
+module that is loaded by then is the one the tests get, also when the arm has one of that name. On
+Python 3.14, pathlib alone would hide an arm's glob.py.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
-from pathlib import Path
-from typing import Any, cast
+
+TYPE_CHECKING = False  # what a type checker looks for, without loading typing
+if TYPE_CHECKING:
+    from typing import Any
 
 __unittest = True  # unittest leaves the frames of a module that says so out of a traceback
 
@@ -31,17 +36,18 @@ class FailedImport(unittest.TestCase):
         raise self.error
 
 
-def load(staged: Path, file: str) -> unittest.TestCase | unittest.TestSuite:
-    """Load the tests in one file.
+def load(staged: str, file: str) -> unittest.TestCase | unittest.TestSuite:
+    """Load the tests in one file, named from the staged folder and with a slash on any system.
 
     unittest's own discovery would also import every package of the arm and run the tests in it,
     and tests that an arm brings along prove nothing.
     """
-    name = ".".join(Path(file).with_suffix("").parts)
+    parts = file.split("/")
+    name = ".".join(parts)[: -len(".py")]
     try:
         __import__(name)
         module = sys.modules[name]
-        if module.__file__ != str(staged / file):
+        if module.__file__ != os.path.join(staged, *parts):
             raise ImportError(f"Expected `{name}` to be the task's, got `{module.__file__}`")
     except (Exception, SystemExit) as error:  # a script with no main guard ends the process
         return FailedImport(name, error)
@@ -100,11 +106,11 @@ def main() -> int:
     staged, report, *files = sys.argv[1:]
     del sys.argv[1:]  # so that the arm's code finds no arguments there
     sys.path.insert(0, staged)
-    suite = unittest.TestSuite(load(Path(staged), file) for file in files)
-    result = cast(ById, unittest.TextTestRunner(verbosity=2, resultclass=ById).run(suite))
+    suite = unittest.TestSuite(load(staged, file) for file in files)
+    result: Any = unittest.TextTestRunner(verbosity=2, resultclass=ById).run(suite)
     passed = result.wasSuccessful()
-    outcome = "passed" if passed else "failed"
-    Path(report).write_text(f"{result.ran} {outcome}", encoding="utf-8")
+    with open(report, "w", encoding="utf-8") as file:
+        file.write(f"{result.ran} {'passed' if passed else 'failed'}")
     return 0 if passed else 1
 
 

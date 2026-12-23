@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
 import time
 import unittest
 from importlib.machinery import EXTENSION_SUFFIXES
@@ -55,6 +57,12 @@ class TestOutcome(RunnerTest):
     def test_an_arm_with_a_unittest_of_its_own_does_not_grade_itself(self) -> None:
         self.write("arm-a/unittest.py", "class TestCase: ...\n\n\ndef main(): ...\n")
         self.assertFalse(self.run_arm(WRONG)["ok"])
+
+    def test_an_arms_module_is_hidden_only_by_what_unittest_loads(self) -> None:
+        loaded = "import sys\nimport unittest\nprint(*sys.modules)\n"
+        alone = subprocess.check_output([sys.executable, "-c", loaded], text=True).split()
+        in_a_run = self.run_arm(test=loaded)["output"].splitlines()[0].split()
+        self.assertEqual(set(in_a_run) - {*alone, "__future__"}, {"test_value"})
 
     def test_an_arm_that_hangs_is_killed_at_the_limit(self) -> None:
         result = self.run_arm("import time\n\ntime.sleep(60)\n", timeout=0.5)
