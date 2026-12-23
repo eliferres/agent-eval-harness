@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A folder that the contamination check cannot read is an error. It was skipped, and the arm was called clean.
 - `grade` no longer refuses an arm that kept a helper from `visible-tests/` when `hidden-tests/` holds the same file, or an arm with a binary file that only looks like one of the hidden files.
 - A file named `meta.json` in a test folder or in a subfolder of an arm is there when the tests run, a link to one of the arm's own folders works, and a script in an arm stays executable and can import the module beside it.
+- The tests win every clash of names: a file, a folder or a link of the arm gives way to what they have there. A file against a folder used to end the run or mix up the two.
 - What an arm starts ends with the run, unless it moved to a session of its own, and stopping the command stops the arm. A process left behind used to hold the run open until the time limit.
 - An arm no longer reads the standard input or the arguments of the harness, and it may print bytes that are not UTF-8 or a very long log.
 - `ship` accepts a packet whose other arm was packed from another folder than the one it was tested in.

@@ -21,6 +21,9 @@ META = "meta.json"
 SKIP_DIRS = frozenset({"__pycache__", ".pytest_cache", ".git"})
 SKIP_NAMES = frozenset({".DS_Store"})
 
+# What the system says of a link that can lead nowhere: to itself, through a file, to no real name.
+DEAD_LINK = (errno.ELOOP, errno.ENOTDIR, errno.ENAMETOOLONG)
+
 
 def _way(link: Path, root: Path) -> str:
     """Return where a link leads, as seen from its folder; ValueError when that is out of root."""
@@ -40,9 +43,9 @@ def _kind(entry: os.DirEntry[str]) -> str:
             return "link" if entry.is_symlink() else "folder"
         return "file" if entry.is_file() else ""
     except OSError as error:
-        if error.errno != errno.ELOOP:
+        if error.errno not in DEAD_LINK:
             raise
-        return ""  # a link that leads to itself is no file, as a link to nothing is none
+        return ""  # no file, as a link to something that is not there is none
 
 
 def _walk(folder: Path, root: Path) -> Iterator[tuple[Path, str]]:
@@ -96,51 +99,69 @@ def stage(src: Path, dst: Path, skip_meta: bool = True) -> None:
             continue
         target = dst / path.relative_to(src)
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)  # neither a read-only file nor a link can be written over
         if way:
             target.symlink_to(way, target_is_directory=True)
-            continue
-        target.unlink(missing_ok=True)  # a read-only file cannot be written over
-        shutil.copy(path, target)  # with its mode, so that a script stays executable
+        else:
+            shutil.copy(path, target)  # with its mode, so that a script stays executable
 
 
-def _rivals(name: Path) -> list[Path]:
-    """List the paths that Python could import in place of a file called name, itself included.
+def _rivals(arm_dir: Path, name: Path) -> Iterator[Path]:
+    """Yield what an arm has at a name of the tests, and what Python would import in its place.
 
     Given `utils.py` and `utils/__init__.py`, it imports the package, whoever brought it.
     """
+    if (arm_dir / name).exists():
+        yield arm_dir / name
     module = name.parent if name.name == "__init__.py" else name.with_suffix("")
     if name.suffix != ".py" or not module.name:
-        return [name]
-    suffixes = (".py", *EXTENSION_SUFFIXES)
-    files = [module.with_name(f"{module.name}{suffix}") for suffix in suffixes]
-    return files + [module / f"__init__{suffix}" for suffix in suffixes]
+        return
+    package = arm_dir / module
+    for suffix in (".py", *EXTENSION_SUFFIXES):
+        file, start = package.with_name(f"{package.name}{suffix}"), package / f"__init__{suffix}"
+        if file.is_file():
+            yield file
+        if start.is_file():  # behind a link it is work that has a name of its own, so the link goes
+            yield package if package.is_symlink() else start
 
 
-def clashes(arm_dir: Path, tests_dir: Path) -> Iterator[tuple[Path, Path]]:
-    """Yield each test file that takes the place of a file of the arm, with that file."""
-    for path in iter_files(tests_dir):
+def _clashes(arm_dir: Path, tests_dir: Path) -> Iterator[tuple[Path, Path]]:
+    """Yield each path of the tests that takes the place of something of the arm, with that.
+
+    Two folders of one name are no clash: their files lie side by side in a run.
+    """
+    for path, _ in _work(tests_dir):
         name = path.relative_to(tests_dir)
-        for rival in _rivals(name):
-            if (arm_dir / rival).is_file():
-                yield path, arm_dir / rival
+        # From the top down, because a path that leads through a link names a file somewhere else.
+        for folder in list(reversed(name.parents))[1:]:
+            if (arm_dir / folder).is_symlink() or (arm_dir / folder).is_file():
+                yield tests_dir / folder, arm_dir / folder
+                break
+        else:
+            for own in _rivals(arm_dir, name):
+                yield path, own
+
+
+def _alike(test: Path, own: Path) -> bool:
+    """Whether two files hold the same bytes, or two links to a folder lead the same way."""
+    if test.is_dir() or own.is_dir():
+        return test.is_symlink() and own.is_symlink() and os.readlink(test) == os.readlink(own)
+    return test.read_bytes() == own.read_bytes()
 
 
 def replaced(arm_dir: Path, tests_dir: Path) -> list[str]:
-    """List the test files that a run uses in place of a file of the arm with other content."""
-    pairs = clashes(arm_dir, tests_dir)
-    names = (test for test, own in pairs if test.read_bytes() != own.read_bytes())
+    """List what a run takes from the tests in place of something else that the arm has there."""
+    names = (test for test, own in _clashes(arm_dir, tests_dir) if not _alike(test, own))
     return [test.relative_to(tests_dir).as_posix() for test in dict.fromkeys(names)]
 
 
 def make_way(staged: Path, tests_dir: Path) -> None:
-    """Delete what the tests replace in a staged arm: files, and links where they have a folder."""
-    for path in iter_files(tests_dir):
-        # From the top down, because a path that leads through a link names a file somewhere else.
-        for folder in reversed(path.relative_to(tests_dir).parents):
-            if (staged / folder).is_symlink():
-                (staged / folder).unlink()
-    for _, own in clashes(staged, tests_dir):
-        own.unlink()
+    """Delete what the tests take the place of in a staged arm."""
+    for _, own in _clashes(staged, tests_dir):
+        if own.is_dir() and not own.is_symlink():
+            shutil.rmtree(own)
+        else:
+            own.unlink()
 
 
 def _packed(*fields: bytes) -> bytes:

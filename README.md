@@ -301,7 +301,8 @@ forever the moment its directory is deleted.
   Python module there replaces the arm's module or package of that name. A
   reference `solution.py` left in `hidden-tests/` is graded in place of
   the arm's own, so keep it somewhere else. `grade` warns when that
-  happens.
+  happens. A folder of helper modules there needs an `__init__.py`, or an
+  arm's module of its name is used in its place.
 - A scorecard does not say which packet it was written about. `record`
   takes an old card for a new packet of the same task, so have the judge
   read every new packet.

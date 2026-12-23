@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 import unittest
 from importlib.machinery import EXTENSION_SUFFIXES
@@ -157,12 +158,25 @@ class TestStaging(RunnerTest):
             result = self.run_arm(solution, look)
             self.assertEqual(result["ok"], solution == RIGHT, result["output"])
 
-    def test_a_folder_of_the_tests_takes_the_place_of_a_link(self) -> None:
+    def test_a_package_or_a_module_of_the_tests_takes_the_place_of_a_link(self) -> None:
         self.write("arm-a/lib/__init__.py", RIGHT)
         (self.root / "arm-a" / "helpers").symlink_to("lib", target_is_directory=True)
-        self.write("task/hidden-tests/helpers/__init__.py", "WANTED = 42\n")
         look = suite("from helpers import WANTED", "self.assertEqual(answer(), WANTED)")
-        result = self.run_arm("from lib import answer\n", look)
+        for name in ("helpers.py", "helpers/__init__.py"):
+            with self.subTest(name):
+                self.write(f"task/hidden-tests/{name}", "WANTED = 42\n")
+                result = self.run_arm("from lib import answer\n", look)
+                self.assertTrue(result["ok"], result["output"])
+
+    def test_the_arm_may_have_kept_the_tests_with_a_link_among_them(self) -> None:
+        self.write("task/hidden-tests/one/number.txt", "42")
+        (self.hidden / "now").symlink_to("one", target_is_directory=True)
+        shutil.copytree(self.hidden, self.root / "arm-a", symlinks=True)
+        read = suite(
+            "with open(os.path.join(sys.path[0], 'now', 'number.txt')) as file:",
+            "    self.assertEqual(answer(), int(file.read()))",
+        )
+        result = self.run_arm(test=read)
         self.assertTrue(result["ok"], result["output"])
 
     def test_the_arm_can_import_through_a_link_of_its_own(self) -> None:

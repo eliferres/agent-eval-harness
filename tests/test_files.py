@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 from helpers import RIGHT, WRONG, FolderTest
@@ -14,6 +15,19 @@ from eval_harness.files import accepted_fingerprints, iter_all_files, make_way, 
 
 def names(paths: list[Path], root: Path) -> list[str]:
     return [path.relative_to(root).as_posix() for path in paths]
+
+
+def fill(folder: Path, content: Mapping[str, str | Path]) -> Path:
+    """Make a folder with these files; a Path as content makes a link to that folder."""
+    folder.mkdir(parents=True)
+    for name, held in content.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(held, Path):
+            path.symlink_to(held, target_is_directory=True)
+        else:
+            path.write_text(held, encoding="utf-8")
+    return folder
 
 
 class TestWalk(FolderTest):
@@ -67,6 +81,8 @@ class TestWalk(FolderTest):
         arm = self.arm()
         (arm / "gone").symlink_to(self.root / "nowhere")
         (arm / "itself").symlink_to("itself")
+        (arm / "through-a-file").symlink_to("solution.py/x")
+        (arm / "no-name").symlink_to("x" * 300)
         self.assertEqual(names(list(iter_files(arm)), arm), [META, "solution.py"])
 
     @unittest.skipIf(os.geteuid() == 0, "root reads everything")
@@ -114,6 +130,14 @@ class TestStage(FolderTest):
         stage(self.arm(), self.root / "staged")
         self.assertEqual((self.root / "staged" / "solution.py").read_text(), RIGHT)
 
+    def test_a_folder_can_be_staged_over_a_copy_of_itself(self) -> None:
+        arm = self.arm()
+        self.write("arm-a/data/words.txt", "a b")
+        (arm / "now").symlink_to("data", target_is_directory=True)
+        for _ in range(2):
+            stage(arm, self.root / "staged", skip_meta=False)
+        self.assertEqual(arm_fingerprint(self.root / "staged"), arm_fingerprint(arm))
+
     def test_a_folder_can_be_staged_into_itself_once(self) -> None:
         arm = self.arm()
         stage(arm, arm / "copy")
@@ -146,6 +170,43 @@ class TestReplaced(FolderTest):
         for path in ("arm/utils.py", "arm/utils/__init__.py", "tests/utils.py"):
             self.write(path, path)
         self.assertEqual(replaced(self.root / "arm", self.root / "tests"), ["utils.py"])
+
+
+class TestClash(FolderTest):
+    """A name that is a file, a folder or a link to a folder, on either side."""
+
+    def test_the_tests_take_the_place_of_whatever_the_arm_has_there(self) -> None:
+        lib = Path("lib")
+        cases: list[tuple[dict[str, str | Path], dict[str, str | Path], list[str], list[str]]] = [
+            ({"data/x": "own"}, {"data": "test"}, ["data"], []),
+            ({"data": "own"}, {"data/x": "test"}, ["data"], []),
+            ({"data": lib, "lib/x": "own"}, {"data": "test"}, ["data"], ["lib/x"]),
+            ({"data": lib, "lib/x": "own"}, {"data/x": "own"}, ["data"], ["lib/x"]),
+            ({"data": "own"}, {"data": lib, "lib/x": "own"}, ["data"], []),
+            ({"data/x": "own"}, {"data": lib, "lib/x": "own"}, ["data"], []),
+            ({"data": Path("other"), "other/x": ""}, {"data": lib}, ["data"], ["other/x"]),
+            ({"data": lib, "lib/x": "own"}, {"data": lib}, [], ["lib/x"]),
+            ({"data/x": "own"}, {"data/y": "test"}, [], ["data/x"]),
+        ]
+        for number, (own, test, listed, left) in enumerate(cases):
+            with self.subTest(own=own, test=test):
+                arm = fill(self.root / str(number) / "arm", own)
+                tests = fill(self.root / str(number) / "tests", test)
+                (tests / "lib").mkdir(exist_ok=True)
+                self.assertEqual(replaced(arm, tests), listed)
+                make_way(arm, tests)
+                self.assertEqual(names(list(iter_files(arm)), arm), left)
+                stage(tests, arm)
+                for name in names(list(iter_files(tests)), tests):
+                    self.assertEqual((arm / name).read_bytes(), (tests / name).read_bytes())
+
+    def test_a_link_to_a_package_goes_and_the_package_stays(self) -> None:
+        arm = fill(self.root / "arm", {"lib/__init__.py": "own", "utils": Path("lib")})
+        tests = fill(self.root / "tests", {"utils.py": "test"})
+        self.assertEqual(replaced(arm, tests), ["utils.py"])
+        make_way(arm, tests)
+        self.assertEqual(sorted(path.name for path in arm.iterdir()), ["lib"])
+        self.assertEqual(names(list(iter_files(arm)), arm), ["lib/__init__.py"])
 
 
 class TestMakeWay(FolderTest):
