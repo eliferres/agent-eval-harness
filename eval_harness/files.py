@@ -117,12 +117,15 @@ def _rivals(arm_dir: Path, name: Path) -> Iterator[Path]:
     if name.suffix != ".py" or not module.name:
         return
     package = arm_dir / module
+    link = package.is_symlink() and package.is_dir()
+    if link:  # what lies behind it stays; no matter if it is a package, the tests may make it one
+        yield package
     for suffix in (".py", *EXTENSION_SUFFIXES):
         file, start = package.with_name(f"{package.name}{suffix}"), package / f"__init__{suffix}"
         if file.is_file():
             yield file
-        if start.is_file():  # behind a link it is work that has a name of its own, so the link goes
-            yield package if package.is_symlink() else start
+        if start.is_file() and not link:
+            yield start
 
 
 def _clashes(arm_dir: Path, tests_dir: Path) -> Iterator[tuple[Path, Path]]:

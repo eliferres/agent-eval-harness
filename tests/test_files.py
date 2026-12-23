@@ -208,6 +208,13 @@ class TestClash(FolderTest):
         self.assertEqual(sorted(path.name for path in arm.iterdir()), ["lib"])
         self.assertEqual(names(list(iter_files(arm)), arm), ["lib/__init__.py"])
 
+    def test_a_link_goes_when_the_tests_make_a_package_of_what_lies_behind_it(self) -> None:
+        arm = fill(self.root / "arm", {"lib/words.txt": "own", "utils": Path("lib")})
+        tests = fill(self.root / "tests", {"lib/__init__.py": "", "utils.py": "test"})
+        self.assertEqual(replaced(arm, tests), ["utils.py"])
+        make_way(arm, tests)
+        self.assertFalse((arm / "utils").exists())
+
 
 class TestMakeWay(FolderTest):
     def test_a_link_goes_and_what_lies_behind_it_stays(self) -> None:
