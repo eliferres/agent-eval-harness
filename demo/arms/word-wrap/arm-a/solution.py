@@ -1,7 +1,10 @@
-def wrap(text, width):
+"""Word wrap, one of two attempts at SPEC.md."""
+
+
+def wrap(text: str, width: int) -> list[str]:
     """Greedy word wrap. See SPEC.md for the rules this implements."""
     if width < 1:
-        raise ValueError("Expected `width` to be at least 1, got `%r`" % width)
+        raise ValueError(f"Expected `width` to be at least 1, got `{width}`")
 
     lines = []
     line = ""
